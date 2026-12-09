@@ -40,3 +40,11 @@ export interface NoteData {
   exists: boolean;
 }
 
+export interface NoteHistoryEntry {
+  id: number;
+  content: string;
+  version: number;
+  createdAt: string;
+}
+
+

@@ -3,6 +3,7 @@ import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 
 const DEFAULT_NOTE_KEY = "default";
 const MAX_CONTENT_LENGTH = 1_000_000;
+const MAX_HISTORY_ENTRIES = 100;
 
 let pooledSqlInstance: NeonQueryFunction<false, false> | null = null;
 let unpooledSqlInstance: NeonQueryFunction<false, false> | null = null;
@@ -42,6 +43,50 @@ function getUnpooledSql(): NeonQueryFunction<false, false> {
   return unpooledSqlInstance;
 }
 
+const MIGRATIONS: Array<{ name: string; statements: string[] }> = [
+  {
+    name: "001_create_notes_table",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS notes (
+        id SERIAL PRIMARY KEY,
+        note_key TEXT NOT NULL UNIQUE DEFAULT 'default',
+        content TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 1,
+        last_session_id TEXT,
+        last_client_seq INTEGER,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS note_key TEXT NOT NULL DEFAULT 'default'`,
+      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS last_session_id TEXT`,
+      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS last_client_seq INTEGER`,
+      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `ALTER TABLE notes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_note_key ON notes (note_key)`,
+    ],
+  },
+  {
+    name: "002_create_note_history_table",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS note_history (
+        id SERIAL PRIMARY KEY,
+        note_key TEXT NOT NULL DEFAULT 'default',
+        content TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_note_history_key_id_desc ON note_history (note_key, id DESC)`,
+      `INSERT INTO note_history (note_key, content, version, created_at)
+       SELECT n.note_key, n.content, n.version, n.updated_at
+       FROM notes n
+       WHERE NOT EXISTS (
+         SELECT 1 FROM note_history h WHERE h.note_key = n.note_key
+       )`,
+    ],
+  },
+];
+
 async function runSafeMigrations(): Promise<void> {
   const sql = getUnpooledSql();
 
@@ -54,42 +99,24 @@ async function runSafeMigrations(): Promise<void> {
   `);
 
   const appliedRows = (await sql.query(
-    `SELECT name FROM _migrations WHERE name = $1 LIMIT 1`,
-    ["001_create_notes_table"]
+    `SELECT name FROM _migrations`
   )) as Array<{ name: string }>;
+  const appliedSet = new Set((appliedRows || []).map((row) => row.name));
 
-  if (appliedRows && appliedRows.length > 0) {
-    return;
+  for (const migration of MIGRATIONS) {
+    if (appliedSet.has(migration.name)) {
+      continue;
+    }
+
+    for (const statement of migration.statements) {
+      await sql.query(statement);
+    }
+
+    await sql.query(
+      `INSERT INTO _migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`,
+      [migration.name]
+    );
   }
-
-  const statements = [
-    `CREATE TABLE IF NOT EXISTS notes (
-      id SERIAL PRIMARY KEY,
-      note_key TEXT NOT NULL UNIQUE DEFAULT 'default',
-      content TEXT NOT NULL DEFAULT '',
-      version INTEGER NOT NULL DEFAULT 1,
-      last_session_id TEXT,
-      last_client_seq INTEGER,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`,
-    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS note_key TEXT NOT NULL DEFAULT 'default'`,
-    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1`,
-    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS last_session_id TEXT`,
-    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS last_client_seq INTEGER`,
-    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
-    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
-    `CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_note_key ON notes (note_key)`,
-  ];
-
-  for (const statement of statements) {
-    await sql.query(statement);
-  }
-
-  await sql.query(
-    `INSERT INTO _migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`,
-    ["001_create_notes_table"]
-  );
 }
 
 async function ensureNotesSchema(): Promise<void> {
@@ -151,6 +178,23 @@ function mapRow(row: {
   };
 }
 
+function mapHistoryRow(row: {
+  id: number;
+  content: string;
+  version: number;
+  created_at: string | Date;
+}) {
+  return {
+    id: Number(row.id),
+    content: row.content ?? "",
+    version: Number(row.version ?? 1),
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : String(row.created_at),
+  };
+}
+
 export default async function handler(
   req: IncomingMessage & { body?: unknown },
   res: ServerResponse
@@ -174,6 +218,22 @@ export default async function handler(
         updated_at: string | Date;
       }>;
 
+      const historyRows = (await sql.query(
+        `SELECT id, content, version, created_at
+         FROM note_history
+         WHERE note_key = $1
+         ORDER BY id DESC
+         LIMIT $2`,
+        [DEFAULT_NOTE_KEY, MAX_HISTORY_ENTRIES]
+      )) as Array<{
+        id: number;
+        content: string;
+        version: number;
+        created_at: string | Date;
+      }>;
+
+      const history = (historyRows || []).map(mapHistoryRow);
+
       if (!rows || rows.length === 0) {
         return sendJson(res, 200, {
           success: true,
@@ -184,12 +244,14 @@ export default async function handler(
             updatedAt: null,
             exists: false,
           },
+          history,
         });
       }
 
       return sendJson(res, 200, {
         success: true,
         note: mapRow(rows[0]),
+        history,
       });
     } catch (error) {
       if (error instanceof DatabaseConfigurationError) {
@@ -276,6 +338,13 @@ export default async function handler(
           ? clientSeq
           : null;
 
+      const existingRows = (await sql.query(
+        `SELECT content FROM notes WHERE note_key = $1 LIMIT 1`,
+        [DEFAULT_NOTE_KEY]
+      )) as Array<{ content: string }>;
+      const hadRow = existingRows && existingRows.length > 0;
+      const previousContent = hadRow ? existingRows[0].content : null;
+
       const rows = (await sql.query(
         `INSERT INTO notes (note_key, content, version, last_session_id, last_client_seq, updated_at)
          VALUES ($1, $2, 1, $3, $4, NOW())
@@ -347,10 +416,45 @@ export default async function handler(
       }>;
 
       const row = rows[0];
+      const applied = Boolean(row.was_applied);
+      const note = mapRow(row);
+      let historyEntry = null;
+
+      if (applied && (!hadRow || previousContent !== note.content)) {
+        const insertedHistory = (await sql.query(
+          `INSERT INTO note_history (note_key, content, version, created_at)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, content, version, created_at`,
+          [DEFAULT_NOTE_KEY, note.content, note.version, note.updatedAt]
+        )) as Array<{
+          id: number;
+          content: string;
+          version: number;
+          created_at: string | Date;
+        }>;
+
+        if (insertedHistory && insertedHistory.length > 0) {
+          historyEntry = mapHistoryRow(insertedHistory[0]);
+        }
+
+        await sql.query(
+          `DELETE FROM note_history
+           WHERE note_key = $1
+             AND id NOT IN (
+               SELECT id FROM note_history
+               WHERE note_key = $1
+               ORDER BY id DESC
+               LIMIT $2
+             )`,
+          [DEFAULT_NOTE_KEY, MAX_HISTORY_ENTRIES]
+        );
+      }
+
       return sendJson(res, 200, {
         success: true,
-        note: mapRow(row),
-        applied: Boolean(row.was_applied),
+        note,
+        applied,
+        historyEntry,
         clientSeq: safeClientSeq,
       });
     } catch (error) {

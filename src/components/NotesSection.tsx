@@ -7,7 +7,12 @@ import {
   Loader2,
   RefreshCw,
   X,
+  History,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
 } from 'lucide-react';
+import { NoteHistoryEntry } from '../types';
 import {
   fetchNote,
   persistNote,
@@ -22,6 +27,7 @@ interface ToastMessage {
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 1000;
+const MAX_HISTORY_ITEMS = 100;
 
 function createSessionId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -41,8 +47,23 @@ function formatUpdatedTime(isoString: string | null): string | null {
   });
 }
 
+function formatHistoryDateTime(isoString: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
 export const NotesSection: React.FC = () => {
   const [content, setContent] = useState<string>('');
+  const [history, setHistory] = useState<NoteHistoryEntry[]>([]);
+  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
@@ -89,16 +110,17 @@ export const NotesSection: React.FC = () => {
     isLoadedRef.current = false;
 
     try {
-      const note = await fetchNote();
+      const result = await fetchNote();
       if (!isMountedRef.current) return;
 
-      contentRef.current = note.content;
-      setContent(note.content);
-      setLastUpdatedAt(note.updatedAt);
+      contentRef.current = result.note.content;
+      setContent(result.note.content);
+      setHistory(result.history.slice(0, MAX_HISTORY_ITEMS));
+      setLastUpdatedAt(result.note.updatedAt);
       localRevisionRef.current = 0;
       savedRevisionRef.current = 0;
       isLoadedRef.current = true;
-      setSaveState(note.exists ? 'saved' : 'idle');
+      setSaveState(result.note.exists ? 'saved' : 'idle');
       setSaveError(null);
     } catch (error) {
       if (!isMountedRef.current) return;
@@ -206,6 +228,16 @@ export const NotesSection: React.FC = () => {
           if (isMountedRef.current) {
             setLastUpdatedAt(result.note.updatedAt);
 
+            if (result.historyEntry) {
+              const entry = result.historyEntry;
+              setHistory((prev) =>
+                [entry, ...prev.filter((item) => item.id !== entry.id)].slice(
+                  0,
+                  MAX_HISTORY_ITEMS
+                )
+              );
+            }
+
             if (localRevisionRef.current > savedRevisionRef.current) {
               // User typed more characters while this request was in flight
               if (mode === 'manual') {
@@ -270,23 +302,34 @@ export const NotesSection: React.FC = () => {
     [clearDebounceTimer]
   );
 
+  const applyContentChange = useCallback(
+    (nextValue: string) => {
+      contentRef.current = nextValue;
+      setContent(nextValue);
+
+      localRevisionRef.current += 1;
+      setSaveError(null);
+
+      if (!inFlightPromiseRef.current) {
+        setSaveState('pending');
+      }
+
+      clearDebounceTimer();
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        void executeSave('auto');
+      }, AUTOSAVE_DEBOUNCE_MS);
+    },
+    [clearDebounceTimer, executeSave]
+  );
+
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const nextValue = e.target.value;
-    contentRef.current = nextValue;
-    setContent(nextValue);
+    applyContentChange(e.target.value);
+  };
 
-    localRevisionRef.current += 1;
-    setSaveError(null);
-
-    if (!inFlightPromiseRef.current) {
-      setSaveState('pending');
-    }
-
-    clearDebounceTimer();
-    debounceTimerRef.current = setTimeout(() => {
-      debounceTimerRef.current = null;
-      void executeSave('auto');
-    }, AUTOSAVE_DEBOUNCE_MS);
+  const handleRestoreVersion = (entry: NoteHistoryEntry) => {
+    if (isLoading || loadError) return;
+    applyContentChange(entry.content);
   };
 
   const handleManualSave = useCallback(async () => {
@@ -468,7 +511,7 @@ export const NotesSection: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <textarea
               id="notes-editor-textarea"
               value={content}
@@ -477,7 +520,7 @@ export const NotesSection: React.FC = () => {
               placeholder="Escreva livremente suas anotações, lembretes, comandos ou informações importantes aqui..."
               spellCheck={true}
               aria-label="Conteúdo do Bloco de Notas"
-              className="w-full min-h-[54vh] sm:min-h-[58vh] p-4 sm:p-5 bg-slate-950/90 border border-slate-800 focus:border-blue-500/70 rounded-xl text-sm text-slate-200 placeholder:text-slate-600 leading-relaxed font-sans resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
+              className="w-full min-h-[50vh] sm:min-h-[54vh] p-4 sm:p-5 bg-slate-950/90 border border-slate-800 focus:border-blue-500/70 rounded-xl text-sm text-slate-200 placeholder:text-slate-600 leading-relaxed font-sans resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
             />
 
             {/* Subtle Metadata Strip */}
@@ -491,6 +534,93 @@ export const NotesSection: React.FC = () => {
               </div>
               {formattedTime && (
                 <span>Última atualização: {formattedTime}</span>
+              )}
+            </div>
+
+            {/* Collapsible Modification History Panel (starts collapsed) */}
+            <div
+              id="notes-history-panel"
+              className="bg-slate-950/70 border border-slate-800/80 rounded-xl overflow-hidden"
+            >
+              <button
+                id="notes-history-toggle-btn"
+                type="button"
+                onClick={() => setIsHistoryOpen((prev) => !prev)}
+                aria-expanded={isHistoryOpen}
+                aria-controls="notes-history-list"
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-900/70 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <History className="w-4 h-4 text-blue-400 shrink-0" />
+                  <span className="text-xs font-semibold text-slate-200">
+                    Histórico de modificações
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded-md border border-slate-800">
+                    {history.length} / {MAX_HISTORY_ITEMS}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-xs text-slate-400 shrink-0">
+                  <span className="hidden sm:inline">
+                    {isHistoryOpen ? 'Recolher' : 'Visualizar'}
+                  </span>
+                  {isHistoryOpen ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </div>
+              </button>
+
+              {isHistoryOpen && (
+                <div
+                  id="notes-history-list"
+                  className="border-t border-slate-800/80 max-h-80 overflow-y-auto divide-y divide-slate-800/60"
+                >
+                  {history.length === 0 ? (
+                    <div className="p-5 text-center text-xs text-slate-500">
+                      Nenhuma modificação registrada até o momento.
+                    </div>
+                  ) : (
+                    history.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="p-3.5 sm:p-4 space-y-2 hover:bg-slate-900/40 transition-colors"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-[11px] font-mono">
+                            <span className="text-blue-300 font-semibold">
+                              {formatHistoryDateTime(entry.createdAt)}
+                            </span>
+                            <span className="text-slate-500">
+                              &bull; v{entry.version}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreVersion(entry)}
+                            className="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white text-[11px] font-medium rounded-lg border border-slate-700/70 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            title="Restaurar este conteúdo para o bloco de notas"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Restaurar</span>
+                          </button>
+                        </div>
+
+                        {entry.content.length === 0 ? (
+                          <p className="text-xs italic text-slate-500">
+                            (Conteúdo vazio — texto apagado)
+                          </p>
+                        ) : (
+                          <pre className="text-xs text-slate-300 font-sans whitespace-pre-wrap break-words bg-slate-900/60 border border-slate-800/70 rounded-lg p-2.5 max-h-40 overflow-y-auto leading-relaxed">
+                            {entry.content}
+                          </pre>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
               )}
             </div>
           </div>

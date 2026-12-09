@@ -1,8 +1,10 @@
-import { NoteData } from '../types';
+import { NoteData, NoteHistoryEntry } from '../types';
 
 export interface NoteApiResponse {
   success: boolean;
   note?: NoteData;
+  history?: NoteHistoryEntry[];
+  historyEntry?: NoteHistoryEntry | null;
   applied?: boolean;
   clientSeq?: number | null;
   error?: unknown;
@@ -39,7 +41,10 @@ function extractErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function fetchNote(): Promise<NoteData> {
+export async function fetchNote(): Promise<{
+  note: NoteData;
+  history: NoteHistoryEntry[];
+}> {
   const response = await fetch('/api/notes', {
     method: 'GET',
     headers: {
@@ -59,14 +64,21 @@ export async function fetchNote(): Promise<NoteData> {
     );
   }
 
-  return data.note;
+  return {
+    note: data.note,
+    history: Array.isArray(data.history) ? data.history : [],
+  };
 }
 
 export async function persistNote(params: {
   content: string;
   sessionId: string;
   clientSeq: number;
-}): Promise<{ note: NoteData; applied: boolean }> {
+}): Promise<{
+  note: NoteData;
+  applied: boolean;
+  historyEntry: NoteHistoryEntry | null;
+}> {
   const response = await fetch('/api/notes', {
     method: 'PUT',
     headers: {
@@ -94,6 +106,7 @@ export async function persistNote(params: {
   return {
     note: data.note,
     applied: data.applied !== false,
+    historyEntry: data.historyEntry ?? null,
   };
 }
 

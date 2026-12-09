@@ -11,10 +11,11 @@ export function registerNotesRoutes(
   app.get("/api/notes", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
-      const note = await repository.getNote();
+      const result = await repository.getNote();
       return res.json({
         success: true,
-        note,
+        note: result.note,
+        history: result.history,
       });
     } catch (error) {
       if (error instanceof DatabaseConfigurationError) {
@@ -90,6 +91,7 @@ export function registerNotesRoutes(
         success: true,
         note: result.note,
         applied: result.applied,
+        historyEntry: result.historyEntry,
         clientSeq: typeof clientSeq === "number" ? clientSeq : null,
       });
     } catch (error) {

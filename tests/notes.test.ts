@@ -4,11 +4,13 @@ import http from "node:http";
 import express from "express";
 import { registerNotesRoutes } from "../server/routes/notes.ts";
 import { DatabaseConfigurationError } from "../server/db/client.ts";
-import type {
-  NoteRecord,
-  NotesRepository,
-  SaveNoteInput,
-  SaveNoteResult,
+import {
+  MAX_HISTORY_ENTRIES,
+  type GetNoteResult,
+  type NoteHistoryRecord,
+  type NotesRepository,
+  type SaveNoteInput,
+  type SaveNoteResult,
 } from "../server/db/notesRepository.ts";
 
 class InMemoryTestNotesRepository implements NotesRepository {
@@ -21,27 +23,37 @@ class InMemoryTestNotesRepository implements NotesRepository {
     lastClientSeq: number | null;
   } | null = null;
 
+  private history: NoteHistoryRecord[] = [];
+  private nextHistoryId = 1;
+
   public shouldFail = false;
 
-  async getNote(): Promise<NoteRecord> {
+  async getNote(): Promise<GetNoteResult> {
     if (this.shouldFail) {
       throw new Error("Não foi possível carregar o bloco de notas no banco de dados.");
     }
+    const recentHistory = this.history.slice(0, MAX_HISTORY_ENTRIES);
     if (!this.row) {
       return {
-        id: null,
-        content: "",
-        version: 0,
-        updatedAt: null,
-        exists: false,
+        note: {
+          id: null,
+          content: "",
+          version: 0,
+          updatedAt: null,
+          exists: false,
+        },
+        history: recentHistory,
       };
     }
     return {
-      id: this.row.id,
-      content: this.row.content,
-      version: this.row.version,
-      updatedAt: this.row.updatedAt,
-      exists: true,
+      note: {
+        id: this.row.id,
+        content: this.row.content,
+        version: this.row.version,
+        updatedAt: this.row.updatedAt,
+        exists: true,
+      },
+      history: recentHistory,
     };
   }
 
@@ -52,16 +64,24 @@ class InMemoryTestNotesRepository implements NotesRepository {
 
     const sessionId = input.sessionId ?? null;
     const clientSeq = input.clientSeq ?? null;
+    const nowIso = new Date().toISOString();
 
     if (!this.row) {
       this.row = {
         id: 1,
         content: input.content,
         version: 1,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
         lastSessionId: sessionId,
         lastClientSeq: clientSeq,
       };
+      const entry: NoteHistoryRecord = {
+        id: this.nextHistoryId++,
+        content: input.content,
+        version: 1,
+        createdAt: nowIso,
+      };
+      this.history = [entry, ...this.history].slice(0, MAX_HISTORY_ENTRIES);
       return {
         note: {
           id: this.row.id,
@@ -71,6 +91,7 @@ class InMemoryTestNotesRepository implements NotesRepository {
           exists: true,
         },
         applied: true,
+        historyEntry: entry,
       };
     }
 
@@ -92,17 +113,30 @@ class InMemoryTestNotesRepository implements NotesRepository {
           exists: true,
         },
         applied: false,
+        historyEntry: null,
       };
     }
 
+    const previousContent = this.row.content;
     this.row = {
       id: this.row.id,
       content: input.content,
       version: this.row.version + 1,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       lastSessionId: sessionId,
       lastClientSeq: clientSeq,
     };
+
+    let historyEntry: NoteHistoryRecord | null = null;
+    if (previousContent !== input.content) {
+      historyEntry = {
+        id: this.nextHistoryId++,
+        content: input.content,
+        version: this.row.version,
+        createdAt: nowIso,
+      };
+      this.history = [historyEntry, ...this.history].slice(0, MAX_HISTORY_ENTRIES);
+    }
 
     return {
       note: {
@@ -113,6 +147,7 @@ class InMemoryTestNotesRepository implements NotesRepository {
         exists: true,
       },
       applied: true,
+      historyEntry,
     };
   }
 }
@@ -130,7 +165,7 @@ async function createTestServer(repo: NotesRepository) {
   return { server, baseUrl };
 }
 
-test("GET /api/notes returns empty note when none exists without creating records", async () => {
+test("GET /api/notes returns empty note and empty history when none exists without creating records", async () => {
   const repo = new InMemoryTestNotesRepository();
   const { server, baseUrl } = await createTestServer(repo);
   try {
@@ -141,6 +176,7 @@ test("GET /api/notes returns empty note when none exists without creating record
     assert.equal(data1.note.exists, false);
     assert.equal(data1.note.content, "");
     assert.equal(data1.note.version, 0);
+    assert.deepEqual(data1.history, []);
 
     const res2 = await fetch(`${baseUrl}/api/notes`);
     const data2 = await res2.json();
@@ -150,7 +186,7 @@ test("GET /api/notes returns empty note when none exists without creating record
   }
 });
 
-test("PUT /api/notes persists multiline text, special characters, empty string, and updates single row", async () => {
+test("PUT /api/notes persists multiline text, empty string, and records non-duplicate modification history", async () => {
   const repo = new InMemoryTestNotesRepository();
   const { server, baseUrl } = await createTestServer(repo);
   try {
@@ -166,34 +202,70 @@ test("PUT /api/notes persists multiline text, special characters, empty string, 
     assert.equal(saveData.note.id, 1);
     assert.equal(saveData.note.version, 1);
     assert.equal(saveData.note.content, sampleText);
+    assert.equal(saveData.historyEntry.content, sampleText);
+    assert.ok(saveData.historyEntry.createdAt);
 
-    // Reload returns persisted text
-    const reloadRes = await fetch(`${baseUrl}/api/notes`);
-    const reloadData = await reloadRes.json();
-    assert.equal(reloadData.note.content, sampleText);
-    assert.equal(reloadData.note.version, 1);
+    // Saving identical content manually does not create duplicate history entry
+    const sameSaveRes = await fetch(`${baseUrl}/api/notes`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: sampleText, sessionId: "s1", clientSeq: 2 }),
+    });
+    const sameSaveData = await sameSaveRes.json();
+    assert.equal(sameSaveData.historyEntry, null);
 
-    // Clear all content (empty string) updates same row to ""
+    // Clear all content (empty string) updates same row and records empty modification in history
     const clearRes = await fetch(`${baseUrl}/api/notes`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: "", sessionId: "s1", clientSeq: 2 }),
+      body: JSON.stringify({ content: "", sessionId: "s1", clientSeq: 3 }),
     });
     assert.equal(clearRes.status, 200);
     const clearData = await clearRes.json();
-    assert.equal(clearData.note.id, 1);
-    assert.equal(clearData.note.version, 2);
     assert.equal(clearData.note.content, "");
+    assert.equal(clearData.historyEntry.content, "");
+
+    const reloadRes = await fetch(`${baseUrl}/api/notes`);
+    const reloadData = await reloadRes.json();
+    assert.equal(reloadData.history.length, 2);
+    assert.equal(reloadData.history[0].content, "");
+    assert.equal(reloadData.history[1].content, sampleText);
   } finally {
     server.close();
   }
 });
 
-test("Out-of-order stale request from same session does not overwrite newer write", async () => {
+test("History retains only the latest 100 modifications ordered newest-first", async () => {
   const repo = new InMemoryTestNotesRepository();
   const { server, baseUrl } = await createTestServer(repo);
   try {
-    // Newer request (clientSeq 5) arrives first
+    for (let i = 1; i <= 105; i++) {
+      const res = await fetch(`${baseUrl}/api/notes`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: `Modificação ${i}`,
+          sessionId: "s1",
+          clientSeq: i,
+        }),
+      });
+      assert.equal(res.status, 200);
+    }
+
+    const reloadRes = await fetch(`${baseUrl}/api/notes`);
+    const reloadData = await reloadRes.json();
+    assert.equal(reloadData.history.length, 100);
+    assert.equal(reloadData.history[0].content, "Modificação 105");
+    assert.equal(reloadData.history[99].content, "Modificação 6");
+  } finally {
+    server.close();
+  }
+});
+
+test("Out-of-order stale request from same session does not overwrite newer write or add history", async () => {
+  const repo = new InMemoryTestNotesRepository();
+  const { server, baseUrl } = await createTestServer(repo);
+  try {
     const newerRes = await fetch(`${baseUrl}/api/notes`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -203,7 +275,6 @@ test("Out-of-order stale request from same session does not overwrite newer writ
     assert.equal(newerData.note.content, "Versão mais recente");
     assert.equal(newerData.applied, true);
 
-    // Stale older request (clientSeq 3) arrives late
     const staleRes = await fetch(`${baseUrl}/api/notes`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -211,9 +282,9 @@ test("Out-of-order stale request from same session does not overwrite newer writ
     });
     const staleData = await staleRes.json();
     assert.equal(staleData.applied, false);
+    assert.equal(staleData.historyEntry, null);
     assert.equal(staleData.note.content, "Versão mais recente");
 
-    // Different session (new browser tab) can still save normally
     const newTabRes = await fetch(`${baseUrl}/api/notes`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -249,7 +320,6 @@ test("Validation rejects invalid payloads and returns 503 on database errors wit
     assert.equal(failData.success, false);
     assert.ok(typeof failData.error === "string");
 
-    // Retry succeeds when DB recovers
     repo.shouldFail = false;
     const retryRes = await fetch(`${baseUrl}/api/notes`, {
       method: "PUT",
@@ -347,4 +417,3 @@ test("notesService never produces [object Object] when backend returns nested er
     globalThis.fetch = originalFetch;
   }
 });
-

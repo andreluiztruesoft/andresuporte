@@ -9,6 +9,13 @@ export interface NoteRecord {
   exists: boolean;
 }
 
+export interface NoteHistoryRecord {
+  id: number;
+  content: string;
+  version: number;
+  createdAt: string;
+}
+
 export interface SaveNoteInput {
   content: string;
   sessionId?: string;
@@ -19,14 +26,21 @@ export interface SaveNoteInput {
 export interface SaveNoteResult {
   note: NoteRecord;
   applied: boolean;
+  historyEntry: NoteHistoryRecord | null;
+}
+
+export interface GetNoteResult {
+  note: NoteRecord;
+  history: NoteHistoryRecord[];
 }
 
 export interface NotesRepository {
-  getNote(noteKey?: string): Promise<NoteRecord>;
+  getNote(noteKey?: string): Promise<GetNoteResult>;
   saveNote(input: SaveNoteInput): Promise<SaveNoteResult>;
 }
 
 const DEFAULT_NOTE_KEY = "default";
+export const MAX_HISTORY_ENTRIES = 100;
 
 function mapRowToNote(row: {
   id: number;
@@ -46,8 +60,25 @@ function mapRowToNote(row: {
   };
 }
 
+function mapRowToHistory(row: {
+  id: number;
+  content: string;
+  version: number;
+  created_at: string | Date;
+}): NoteHistoryRecord {
+  return {
+    id: Number(row.id),
+    content: row.content ?? "",
+    version: Number(row.version ?? 1),
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : String(row.created_at),
+  };
+}
+
 export const neonNotesRepository: NotesRepository = {
-  async getNote(noteKey: string = DEFAULT_NOTE_KEY): Promise<NoteRecord> {
+  async getNote(noteKey: string = DEFAULT_NOTE_KEY): Promise<GetNoteResult> {
     try {
       await ensureNotesSchema();
       const sql = getPooledSql();
@@ -65,17 +96,39 @@ export const neonNotesRepository: NotesRepository = {
         updated_at: string | Date;
       }>;
 
+      const historyRows = (await sql.query(
+        `SELECT id, content, version, created_at
+         FROM note_history
+         WHERE note_key = $1
+         ORDER BY id DESC
+         LIMIT $2`,
+        [noteKey, MAX_HISTORY_ENTRIES]
+      )) as Array<{
+        id: number;
+        content: string;
+        version: number;
+        created_at: string | Date;
+      }>;
+
+      const history = (historyRows || []).map(mapRowToHistory);
+
       if (!rows || rows.length === 0) {
         return {
-          id: null,
-          content: "",
-          version: 0,
-          updatedAt: null,
-          exists: false,
+          note: {
+            id: null,
+            content: "",
+            version: 0,
+            updatedAt: null,
+            exists: false,
+          },
+          history,
         };
       }
 
-      return mapRowToNote(rows[0]);
+      return {
+        note: mapRowToNote(rows[0]),
+        history,
+      };
     } catch (error) {
       if (error instanceof DatabaseConfigurationError) {
         throw error;
@@ -105,6 +158,14 @@ export const neonNotesRepository: NotesRepository = {
         typeof clientSeq === "number" && Number.isInteger(clientSeq) && clientSeq > 0
           ? clientSeq
           : null;
+
+      // Capture previous content so we only record history when content actually changes
+      const existingRows = (await sql.query(
+        `SELECT content FROM notes WHERE note_key = $1 LIMIT 1`,
+        [noteKey]
+      )) as Array<{ content: string }>;
+      const hadRow = existingRows && existingRows.length > 0;
+      const previousContent = hadRow ? existingRows[0].content : null;
 
       // Atomic upsert on note_key:
       // 1. Never creates duplicate rows for the same note_key.
@@ -180,9 +241,45 @@ export const neonNotesRepository: NotesRepository = {
       }>;
 
       const row = rows[0];
+      const applied = Boolean(row.was_applied);
+      const note = mapRowToNote(row);
+      let historyEntry: NoteHistoryRecord | null = null;
+
+      if (applied && (!hadRow || previousContent !== note.content)) {
+        const insertedHistory = (await sql.query(
+          `INSERT INTO note_history (note_key, content, version, created_at)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, content, version, created_at`,
+          [noteKey, note.content, note.version, note.updatedAt]
+        )) as Array<{
+          id: number;
+          content: string;
+          version: number;
+          created_at: string | Date;
+        }>;
+
+        if (insertedHistory && insertedHistory.length > 0) {
+          historyEntry = mapRowToHistory(insertedHistory[0]);
+        }
+
+        // Keep only the latest 100 modifications for this note_key
+        await sql.query(
+          `DELETE FROM note_history
+           WHERE note_key = $1
+             AND id NOT IN (
+               SELECT id FROM note_history
+               WHERE note_key = $1
+               ORDER BY id DESC
+               LIMIT $2
+             )`,
+          [noteKey, MAX_HISTORY_ENTRIES]
+        );
+      }
+
       return {
-        note: mapRowToNote(row),
-        applied: Boolean(row.was_applied),
+        note,
+        applied,
+        historyEntry,
       };
     } catch (error) {
       if (error instanceof DatabaseConfigurationError) {
