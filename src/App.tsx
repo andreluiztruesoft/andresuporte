@@ -11,19 +11,21 @@ import {
   Check, 
   FileText, 
   Video,
-  FileDown
+  FileDown,
+  StickyNote
 } from 'lucide-react';
 import { VideoLesson } from './types';
 import { DEFAULT_VIDEO_LESSONS } from './data/videoLessons';
 import { VideoLessonsSection } from './components/VideoLessonsSection';
 import { SupportManualSection } from './components/SupportManualSection';
+import { NotesSection } from './components/NotesSection';
 import { downloadSupportManualTxt } from './utils/supportManual';
 
 const DEFAULT_DROPBOX_URL = "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/ANtT3RuihAOgeAyWS_DU-j8?rlkey=kt7dugthnbm5i0yxq0nc00qoj&st=eozgl2gu&e=1&dl=0";
 
 export default function App() {
-  // Navigation Menu Tabs: 'dropbox' (default initial page) | 'videos' | 'manual'
-  const [activeTab, setActiveTab] = useState<'dropbox' | 'videos' | 'manual'>('dropbox');
+  // Navigation Menu Tabs: 'dropbox' (default initial page) | 'videos' | 'manual' | 'notes'
+  const [activeTab, setActiveTab] = useState<'dropbox' | 'videos' | 'manual' | 'notes'>('dropbox');
 
   // Dropbox State
   const [dropboxUrl] = useState<string>(() => {
@@ -114,7 +116,7 @@ export default function App() {
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           
           {/* Menu de Navegação Minimalista e Objetivo */}
-          <nav id="main-nav-menu" className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
+          <nav id="main-nav-menu" className="flex flex-wrap items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
             
             {/* Aba 1: Pastas Dropbox (Página Inicial) */}
             <button
@@ -161,6 +163,20 @@ export default function App() {
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Manual Suporte</span>
+            </button>
+
+            {/* Aba 4: Bloco de Notas (Neon PostgreSQL) */}
+            <button
+              id="tab-notes"
+              onClick={() => setActiveTab('notes')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'notes'
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              }`}
+            >
+              <StickyNote className="w-3.5 h-3.5" />
+              <span>Bloco de Notas</span>
             </button>
           </nav>
 
@@ -286,6 +302,11 @@ export default function App() {
         {/* TAB 3: Manual de Funcionamento do Suporte (Truesoft) */}
         {activeTab === 'manual' && (
           <SupportManualSection />
+        )}
+
+        {/* TAB 4: Bloco de Notas (Neon PostgreSQL) */}
+        {activeTab === 'notes' && (
+          <NotesSection />
         )}
 
       </main>

@@ -31,3 +31,12 @@ export interface VideoLesson {
   thumbnail?: string;
   uploadDate?: string;
 }
+
+export interface NoteData {
+  id: number | null;
+  content: string;
+  version: number;
+  updatedAt: string | null;
+  exists: boolean;
+}
+

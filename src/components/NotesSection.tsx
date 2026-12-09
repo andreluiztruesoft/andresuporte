@@ -1,0 +1,530 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  StickyNote,
+  Save,
+  Check,
+  AlertCircle,
+  Loader2,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import {
+  fetchNote,
+  persistNote,
+  beaconSaveNote,
+} from '../services/notesService';
+
+type SaveVisualState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+
+interface ToastMessage {
+  type: 'success' | 'error';
+  text: string;
+}
+
+const AUTOSAVE_DEBOUNCE_MS = 1000;
+
+function createSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function formatUpdatedTime(isoString: string | null): string | null {
+  if (!isoString) return null;
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export const NotesSection: React.FC = () => {
+  const [content, setContent] = useState<string>('');
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveVisualState>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isManualSaving, setIsManualSaving] = useState<boolean>(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // Refs for strict concurrency control and zero data loss during rapid typing
+  const contentRef = useRef<string>('');
+  const sessionIdRef = useRef<string>(createSessionId());
+  const localRevisionRef = useRef<number>(0);
+  const savedRevisionRef = useRef<number>(0);
+  const clientSeqRef = useRef<number>(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightPromiseRef = useRef<Promise<boolean> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const isLoadedRef = useRef<boolean>(false);
+
+  const showToast = useCallback((type: 'success' | 'error', text: string) => {
+    if (!isMountedRef.current) return;
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ type, text });
+    toastTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        setToast(null);
+      }
+    }, 4000);
+  }, []);
+
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const loadInitialNote = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    isLoadedRef.current = false;
+
+    try {
+      const note = await fetchNote();
+      if (!isMountedRef.current) return;
+
+      contentRef.current = note.content;
+      setContent(note.content);
+      setLastUpdatedAt(note.updatedAt);
+      localRevisionRef.current = 0;
+      savedRevisionRef.current = 0;
+      isLoadedRef.current = true;
+      setSaveState(note.exists ? 'saved' : 'idle');
+      setSaveError(null);
+    } catch (error) {
+      if (!isMountedRef.current) return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível carregar o bloco de notas.';
+      setLoadError(message);
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    loadInitialNote();
+
+    return () => {
+      isMountedRef.current = false;
+      clearDebounceTimer();
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      // Flush pending unsaved changes when switching away from the tab
+      if (isLoadedRef.current && localRevisionRef.current > savedRevisionRef.current) {
+        const seq = ++clientSeqRef.current;
+        persistNote({
+          content: contentRef.current,
+          sessionId: sessionIdRef.current,
+          clientSeq: seq,
+        }).catch(() => {});
+      }
+    };
+  }, [loadInitialNote, clearDebounceTimer]);
+
+  // Emergency flush if user closes/reloads the browser while changes are unsaved
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (isLoadedRef.current && localRevisionRef.current > savedRevisionRef.current) {
+        const seq = ++clientSeqRef.current;
+        beaconSaveNote({
+          content: contentRef.current,
+          sessionId: sessionIdRef.current,
+          clientSeq: seq,
+        });
+      }
+    };
+
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isLoadedRef.current && localRevisionRef.current > savedRevisionRef.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, []);
+
+  // Serialized save execution guaranteeing newest content prevails and no concurrent save conflicts
+  const executeSave = useCallback(
+    async (mode: 'auto' | 'manual'): Promise<boolean> => {
+      if (!isLoadedRef.current) {
+        return false;
+      }
+
+      clearDebounceTimer();
+
+      // Wait for any active request to finish so requests never race out of order
+      if (inFlightPromiseRef.current) {
+        await inFlightPromiseRef.current;
+        if (mode === 'auto' && savedRevisionRef.current >= localRevisionRef.current) {
+          return true;
+        }
+      }
+
+      const runSingleSave = async (): Promise<boolean> => {
+        const targetRevision = localRevisionRef.current;
+        const payloadContent = contentRef.current;
+        const seq = ++clientSeqRef.current;
+
+        if (isMountedRef.current) {
+          setSaveState('saving');
+          setSaveError(null);
+        }
+
+        try {
+          const result = await persistNote({
+            content: payloadContent,
+            sessionId: sessionIdRef.current,
+            clientSeq: seq,
+          });
+
+          savedRevisionRef.current = Math.max(
+            savedRevisionRef.current,
+            targetRevision
+          );
+
+          if (isMountedRef.current) {
+            setLastUpdatedAt(result.note.updatedAt);
+
+            if (localRevisionRef.current > savedRevisionRef.current) {
+              // User typed more characters while this request was in flight
+              if (mode === 'manual') {
+                setSaveState('saving');
+              } else if (!debounceTimerRef.current) {
+                setSaveState('pending');
+                debounceTimerRef.current = setTimeout(() => {
+                  debounceTimerRef.current = null;
+                  void executeSave('auto');
+                }, 250);
+              } else {
+                setSaveState('pending');
+              }
+            } else {
+              setSaveState('saved');
+              setSaveError(null);
+            }
+          }
+
+          return true;
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : 'Não foi possível salvar o bloco de notas.';
+          if (isMountedRef.current) {
+            setSaveState('error');
+            setSaveError(message);
+          }
+          return false;
+        }
+      };
+
+      let overallSuccess = true;
+      const promise = (async () => {
+        // For manual saves, flush until the latest local revision is persisted
+        let keepFlushing = true;
+        let iterations = 0;
+        while (keepFlushing && iterations < 5) {
+          iterations++;
+          const ok = await runSingleSave();
+          if (!ok) {
+            overallSuccess = false;
+            break;
+          }
+          keepFlushing =
+            mode === 'manual' &&
+            localRevisionRef.current > savedRevisionRef.current;
+        }
+        return overallSuccess;
+      })();
+
+      inFlightPromiseRef.current = promise;
+      try {
+        return await promise;
+      } finally {
+        if (inFlightPromiseRef.current === promise) {
+          inFlightPromiseRef.current = null;
+        }
+      }
+    },
+    [clearDebounceTimer]
+  );
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextValue = e.target.value;
+    contentRef.current = nextValue;
+    setContent(nextValue);
+
+    localRevisionRef.current += 1;
+    setSaveError(null);
+
+    if (!inFlightPromiseRef.current) {
+      setSaveState('pending');
+    }
+
+    clearDebounceTimer();
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      void executeSave('auto');
+    }, AUTOSAVE_DEBOUNCE_MS);
+  };
+
+  const handleManualSave = useCallback(async () => {
+    if (isLoading || loadError || isManualSaving) {
+      return;
+    }
+
+    setIsManualSaving(true);
+    try {
+      const ok = await executeSave('manual');
+      if (ok) {
+        showToast('success', 'Informação salva com sucesso!');
+      } else {
+        showToast(
+          'error',
+          'Não foi possível salvar a informação. Tente novamente.'
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsManualSaving(false);
+      }
+    }
+  }, [executeSave, isLoading, isManualSaving, loadError, showToast]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void handleManualSave();
+    }
+  };
+
+  const formattedTime = formatUpdatedTime(lastUpdatedAt);
+  const lineCount = content.length === 0 ? 0 : content.split(/\r?\n/).length;
+
+  return (
+    <div id="notes-section-container" className="space-y-4">
+      {/* Main Notepad Card */}
+      <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+        {/* Header Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/70">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="p-1.5 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-400">
+                <StickyNote className="w-4 h-4" />
+              </div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-100">
+                Bloco de Notas
+              </h2>
+
+              {/* Visual Save Status Indicator */}
+              {!isLoading && !loadError && (
+                <div
+                  id="notes-save-status"
+                  className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-lg border ${
+                    saveState === 'error'
+                      ? 'bg-rose-950/40 border-rose-500/35'
+                      : saveState === 'saved'
+                        ? 'bg-emerald-950/40 border-emerald-500/30'
+                        : 'bg-slate-950/70 border-slate-700/70'
+                  }`}
+                >
+                  {saveState === 'saving' && (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+                      <span className="text-blue-300">Salvando...</span>
+                    </>
+                  )}
+                  {saveState === 'pending' && (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                      <span className="text-amber-300">Salvando...</span>
+                    </>
+                  )}
+                  {saveState === 'saved' && (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-emerald-300">
+                        Salvo automaticamente
+                      </span>
+                    </>
+                  )}
+                  {saveState === 'error' && (
+                    <>
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+                      <span className="text-rose-300">Erro ao salvar</span>
+                    </>
+                  )}
+                  {saveState === 'idle' && (
+                    <span className="text-slate-400">Pronto para digitar</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-400">
+              Suas anotações são salvas automaticamente enquanto você digita.
+            </p>
+          </div>
+
+          {/* Manual Save Action */}
+          <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+            {saveState === 'error' && !isLoading && !loadError && (
+              <button
+                type="button"
+                onClick={() => void handleManualSave()}
+                disabled={isManualSaving}
+                className="px-3 py-2 bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 hover:text-white text-xs font-medium rounded-xl border border-rose-500/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+            )}
+
+            <button
+              id="notes-manual-save-btn"
+              type="button"
+              onClick={() => void handleManualSave()}
+              disabled={isLoading || Boolean(loadError) || isManualSaving}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800/60 disabled:text-slate-300 text-white font-semibold text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-blue-600/20 active:scale-[0.99] flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+            >
+              {isManualSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>Salvar</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Save Error Notice (Non-destructive: keeps user text safe in editor) */}
+        {saveState === 'error' && saveError && (
+          <div
+            role="alert"
+            className="p-3 bg-rose-950/35 border border-rose-500/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-200"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                {saveError} Seu texto permanece na tela — clique em{' '}
+                <strong>Salvar</strong> ou em <strong>Tentar novamente</strong>.
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Loading State / Initial Error State / Main Editor */}
+        {isLoading ? (
+          <div className="min-h-[54vh] bg-slate-950/70 border border-slate-800/80 rounded-xl flex flex-col items-center justify-center gap-3 text-slate-400">
+            <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />
+            <span className="text-xs sm:text-sm">
+              Carregando suas anotações...
+            </span>
+          </div>
+        ) : loadError ? (
+          <div className="min-h-[54vh] bg-slate-950/70 border border-rose-500/30 rounded-xl flex flex-col items-center justify-center gap-4 p-6 text-center">
+            <div className="p-3 rounded-full bg-rose-950/50 border border-rose-500/30 text-rose-400">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <div className="space-y-1 max-w-md">
+              <h3 className="text-sm font-semibold text-slate-100">
+                Não foi possível carregar o Bloco de Notas
+              </h3>
+              <p className="text-xs text-slate-400">{loadError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadInitialNote()}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Tentar novamente</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <textarea
+              id="notes-editor-textarea"
+              value={content}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              placeholder="Escreva livremente suas anotações, lembretes, comandos ou informações importantes aqui..."
+              spellCheck={true}
+              aria-label="Conteúdo do Bloco de Notas"
+              className="w-full min-h-[54vh] sm:min-h-[58vh] p-4 sm:p-5 bg-slate-950/90 border border-slate-800 focus:border-blue-500/70 rounded-xl text-sm text-slate-200 placeholder:text-slate-600 leading-relaxed font-sans resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
+            />
+
+            {/* Subtle Metadata Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1 font-mono">
+              <div className="flex items-center gap-3">
+                <span>{content.length} caracteres</span>
+                <span>&bull;</span>
+                <span>
+                  {lineCount} {lineCount === 1 ? 'linha' : 'linhas'}
+                </span>
+              </div>
+              {formattedTime && (
+                <span>Última atualização: {formattedTime}</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Visual Toast Notification */}
+      {toast && (
+        <div
+          id="notes-toast"
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-2xl text-xs sm:text-sm font-medium transition-all ${
+            toast.type === 'success'
+              ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          {toast.type === 'success' ? (
+            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="ml-1 text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Fechar notificação"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

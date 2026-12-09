@@ -1,6 +1,8 @@
+import "dotenv/config";
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
+import { registerNotesRoutes } from "./server/routes/notes.ts";
 
 const DEFAULT_DROPBOX_URL = "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/ANtT3RuihAOgeAyWS_DU-j8?rlkey=kt7dugthnbm5i0yxq0nc00qoj&st=eozgl2gu&e=1&dl=0";
 
@@ -8,7 +10,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "2mb" }));
 
   // In-memory cache for Dropbox metadata
   let cachedDropboxData: {
@@ -292,6 +294,9 @@ async function startServer() {
   app.get("/api/vimeo/info", async (req, res) => {
     res.redirect("/api/vimeo/videos");
   });
+
+  // Bloco de Notas API (Neon PostgreSQL)
+  registerNotesRoutes(app);
 
   // Vite middleware in dev mode
   if (process.env.NODE_ENV !== "production") {
