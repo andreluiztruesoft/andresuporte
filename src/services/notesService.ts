@@ -5,7 +5,38 @@ export interface NoteApiResponse {
   note?: NoteData;
   applied?: boolean;
   clientSeq?: number | null;
-  error?: string;
+  error?: unknown;
+  message?: unknown;
+}
+
+function extractErrorMessage(data: unknown, fallback: string): string {
+  if (!data) return fallback;
+  if (typeof data === 'string' && data.trim()) {
+    return data.trim();
+  }
+  if (typeof data !== 'object') return fallback;
+
+  const record = data as Record<string, unknown>;
+
+  if (typeof record.error === 'string' && record.error.trim()) {
+    return record.error.trim();
+  }
+
+  if (record.error && typeof record.error === 'object') {
+    const nested = record.error as Record<string, unknown>;
+    if (typeof nested.message === 'string' && nested.message.trim()) {
+      return nested.message.trim();
+    }
+    if (typeof nested.code === 'string' && nested.code.trim()) {
+      return `${fallback} (${nested.code.trim()})`;
+    }
+  }
+
+  if (typeof record.message === 'string' && record.message.trim()) {
+    return record.message.trim();
+  }
+
+  return fallback;
 }
 
 export async function fetchNote(): Promise<NoteData> {
@@ -21,7 +52,10 @@ export async function fetchNote(): Promise<NoteData> {
 
   if (!response.ok || !data?.success || !data.note) {
     throw new Error(
-      data?.error || 'Não foi possível carregar o bloco de notas do servidor.'
+      extractErrorMessage(
+        data,
+        'Não foi possível carregar o bloco de notas do servidor.'
+      )
     );
   }
 
@@ -50,7 +84,10 @@ export async function persistNote(params: {
 
   if (!response.ok || !data?.success || !data.note) {
     throw new Error(
-      data?.error || 'Não foi possível salvar o bloco de notas no servidor.'
+      extractErrorMessage(
+        data,
+        'Não foi possível salvar o bloco de notas no servidor.'
+      )
     );
   }
 

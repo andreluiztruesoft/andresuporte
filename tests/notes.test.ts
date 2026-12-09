@@ -284,3 +284,67 @@ test("Missing DATABASE_URL returns clean 503 error", async () => {
     server.close();
   }
 });
+
+test("Vercel api/notes handler handles GET, PUT validation, and unsupported methods cleanly", async () => {
+  const { default: vercelNotesHandler } = await import("../api/notes.ts");
+  const server = http.createServer((req, res) => {
+    void vercelNotesHandler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const getRes = await fetch(`${baseUrl}/api/notes`);
+    assert.equal(getRes.status, 503);
+    const getData = await getRes.json();
+    assert.equal(getData.success, false);
+    assert.equal(typeof getData.error, "string");
+
+    const badPutRes = await fetch(`${baseUrl}/api/notes`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: 999 }),
+    });
+    assert.equal(badPutRes.status, 400);
+    const badPutData = await badPutRes.json();
+    assert.equal(badPutData.success, false);
+    assert.equal(typeof badPutData.error, "string");
+
+    const delRes = await fetch(`${baseUrl}/api/notes`, { method: "DELETE" });
+    assert.equal(delRes.status, 405);
+  } finally {
+    server.close();
+  }
+});
+
+test("notesService never produces [object Object] when backend returns nested error object", async () => {
+  const { fetchNote } = await import("../src/services/notesService.ts");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: "NOT_FOUND",
+          message: "The page could not be found.",
+        },
+      }),
+      { status: 404, headers: { "Content-Type": "application/json" } }
+    )) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => fetchNote(),
+      (err: unknown) => {
+        assert(err instanceof Error);
+        assert.notEqual(err.message, "[object Object]");
+        assert.equal(err.message, "The page could not be found.");
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

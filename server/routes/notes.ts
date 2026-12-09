@@ -9,6 +9,7 @@ export function registerNotesRoutes(
   repository: NotesRepository = neonNotesRepository
 ) {
   app.get("/api/notes", async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const note = await repository.getNote();
       return res.json({
