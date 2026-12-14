@@ -295,8 +295,10 @@ export const AuthenticatedPortal: React.FC<AuthenticatedPortalProps> = ({
 
             {/* Responsive Embedded Dropbox Frame */}
             <DropboxIframeViewer
+              authToken={authToken}
               dropboxUrl={dropboxUrl}
               zipDownloadUrl={zipDownloadUrl}
+              onUnauthorized={onLogout}
             />
           </div>
         )}

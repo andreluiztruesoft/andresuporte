@@ -11,6 +11,10 @@ import {
 import { registerAuthRoutes } from "../server/routes/auth.ts";
 import { registerPortalRoutes } from "../server/routes/portal.ts";
 import { registerNotesRoutes } from "../server/routes/notes.ts";
+import {
+  isAllowedDropboxFolderUrl,
+  registerDropboxRoutes,
+} from "../server/routes/dropbox.ts";
 import { DatabaseConfigurationError } from "../server/db/client.ts";
 import type { DailyPasswordRepository } from "../server/db/dailyPasswordRepository.ts";
 import {
@@ -585,6 +589,103 @@ test("Vercel api/auth/login and api/portal handlers enforce auth and serve porta
     const portalData = await portalRes.json();
     assert.equal(portalData.portal.videoLessons.length, 50);
     assert.ok(portalData.portal.manual.text.includes("TRUESOFT SISTEMAS"));
+  } finally {
+    server.close();
+  }
+});
+
+test("GET /api/dropbox/browse enforces auth, validates allowed Dropbox share URL, and returns folder contents", async () => {
+  assert.equal(
+    isAllowedDropboxFolderUrl(
+      "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/AK7mKJvfOo0N4w9qEqmmHHg/Impressoras?rlkey=kt7dugthnbm5i0yxq0nc00qoj&dl=0"
+    ),
+    true
+  );
+  assert.equal(isAllowedDropboxFolderUrl("http://127.0.0.1:3000/secret"), false);
+  assert.equal(
+    isAllowedDropboxFolderUrl("https://www.dropbox.com/scl/fo/otherkey/hash/folder"),
+    false
+  );
+  assert.equal(isAllowedDropboxFolderUrl("https://evil.example.com/scl/fo/8a4q1l47w88ytfyxpn8em/x"), false);
+
+  const app = express();
+  registerDropboxRoutes(app, async (folderUrl) => ({
+    folderTitle: "Impressoras",
+    currentPath: "Impressoras",
+    folderUrl,
+    zipDownloadUrl: `${folderUrl}&dl=1`,
+    items: [
+      {
+        name: "Etiqueta",
+        isDir: true,
+        sizeBytes: null,
+        updatedAt: null,
+        extension: "folder",
+        href: "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/AAqT2OKviMrMnqLjx0ZTedo/Impressoras/Etiqueta?rlkey=kt7dugthnbm5i0yxq0nc00qoj&dl=0",
+        downloadUrl:
+          "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/AAqT2OKviMrMnqLjx0ZTedo/Impressoras/Etiqueta?rlkey=kt7dugthnbm5i0yxq0nc00qoj&dl=1",
+      },
+      {
+        name: "Epson TM-T20.zip",
+        isDir: false,
+        sizeBytes: 61242720,
+        updatedAt: 1700000000,
+        extension: "zip",
+        href: "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/AFpe3GtrqlT4VPZ57F-wSi4/Impressoras/Epson%20TM-T20.zip?rlkey=kt7dugthnbm5i0yxq0nc00qoj&dl=0",
+        downloadUrl:
+          "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/AFpe3GtrqlT4VPZ57F-wSi4/Impressoras/Epson%20TM-T20.zip?rlkey=kt7dugthnbm5i0yxq0nc00qoj&dl=1",
+      },
+    ],
+  }));
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token } = createSessionToken();
+
+  try {
+    const unauth = await fetch(`${baseUrl}/api/dropbox/browse`);
+    assert.equal(unauth.status, 401);
+
+    const invalidTarget = await fetch(
+      `${baseUrl}/api/dropbox/browse?url=${encodeURIComponent("https://evil.example.com/foo")}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(invalidTarget.status, 400);
+
+    const okRes = await fetch(`${baseUrl}/api/dropbox/browse`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(okRes.status, 200);
+    const data = await okRes.json();
+    assert.equal(data.success, true);
+    assert.equal(data.items.length, 2);
+    assert.equal(data.items[0].isDir, true);
+    assert.equal(data.items[1].name, "Epson TM-T20.zip");
+
+    // Also verify Vercel handler blocks unauthenticated and invalid URLs
+    const { default: vercelBrowseHandler } = await import("../api/dropbox/browse.ts");
+    const vServer = http.createServer((req, res) => {
+      void vercelBrowseHandler(req, res);
+    });
+    await new Promise<void>((resolve) => vServer.listen(0, "127.0.0.1", resolve));
+    const vAddr = vServer.address();
+    assert(vAddr && typeof vAddr !== "string");
+    const vBase = `http://127.0.0.1:${vAddr.port}`;
+    try {
+      const vUnauth = await fetch(`${vBase}/api/dropbox/browse`);
+      assert.equal(vUnauth.status, 401);
+
+      const vBad = await fetch(
+        `${vBase}/api/dropbox/browse?url=${encodeURIComponent("http://169.254.169.254/latest/meta-data/")}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      assert.equal(vBad.status, 400);
+    } finally {
+      vServer.close();
+    }
   } finally {
     server.close();
   }

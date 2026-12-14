@@ -18,6 +18,27 @@ export interface DropboxInfoResponse {
   error?: string;
 }
 
+export interface DropboxBrowseEntry {
+  name: string;
+  isDir: boolean;
+  sizeBytes: number | null;
+  updatedAt: number | null;
+  extension: string;
+  href: string;
+  downloadUrl: string;
+}
+
+export interface DropboxBrowseResponse {
+  success: boolean;
+  folderTitle: string;
+  currentPath: string;
+  folderUrl: string;
+  zipDownloadUrl: string;
+  items: DropboxBrowseEntry[];
+  fallback?: boolean;
+  error?: string;
+}
+
 export type ViewMode = 'embedded' | 'grid' | 'categories';
 
 export interface VideoLesson {

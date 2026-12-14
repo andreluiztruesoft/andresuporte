@@ -6,6 +6,7 @@ import { requireAuth } from "./server/auth/session.ts";
 import { registerAuthRoutes } from "./server/routes/auth.ts";
 import { registerPortalRoutes } from "./server/routes/portal.ts";
 import { registerNotesRoutes } from "./server/routes/notes.ts";
+import { registerDropboxRoutes } from "./server/routes/dropbox.ts";
 
 const DEFAULT_DROPBOX_URL = "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/ANtT3RuihAOgeAyWS_DU-j8?rlkey=kt7dugthnbm5i0yxq0nc00qoj&st=eozgl2gu&e=1&dl=0";
 
@@ -313,6 +314,7 @@ async function startServer() {
   // Autenticação diária e conteúdo protegido do portal
   registerAuthRoutes(app);
   registerPortalRoutes(app);
+  registerDropboxRoutes(app);
 
   // Bloco de Notas API (Neon PostgreSQL)
   registerNotesRoutes(app);

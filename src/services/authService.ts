@@ -1,4 +1,9 @@
-import { DropboxInfoResponse, PortalContentPayload, VideoLesson } from '../types';
+import {
+  DropboxBrowseResponse,
+  DropboxInfoResponse,
+  PortalContentPayload,
+  VideoLesson,
+} from '../types';
 
 export class UnauthorizedError extends Error {
   constructor(message = 'Sessão expirada. Digite a senha do dia novamente.') {
@@ -156,4 +161,40 @@ export async function fetchProtectedDropboxInfo(
   }
 
   return (await response.json().catch(() => null)) as DropboxInfoResponse | null;
+}
+
+export async function fetchDropboxFolder(
+  token: string,
+  url?: string,
+  force = false
+): Promise<DropboxBrowseResponse> {
+  const params = new URLSearchParams();
+  if (url) params.set('url', url);
+  if (force) params.set('force', 'true');
+  const query = params.toString();
+
+  const response = await fetch(`/api/dropbox/browse${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    cache: 'no-store',
+  });
+
+  const data = (await response.json().catch(() => null)) as DropboxBrowseResponse | null;
+
+  if (response.status === 401) {
+    throw new UnauthorizedError(
+      extractApiError(data, 'Sessão expirada. Digite a senha do dia novamente.')
+    );
+  }
+
+  if (!response.ok || !data?.success || !Array.isArray(data.items)) {
+    throw new Error(
+      extractApiError(data, 'Não foi possível carregar os arquivos do Dropbox.')
+    );
+  }
+
+  return data;
 }
