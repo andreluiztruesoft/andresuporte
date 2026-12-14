@@ -1,8 +1,117 @@
-import { VideoLesson } from '../types';
+import type { VideoLesson } from "../../src/types.ts";
 
-export const DEFAULT_VIMEO_CHANNEL = "https://vimeo.com/powergestor";
+export interface SupportManualPayload {
+  text: string;
+  filename: string;
+  hours: {
+    weekdays: string;
+    saturday: string;
+    onCallLabel: string;
+    onCallPhone: string;
+  };
+  contacts: {
+    whatsapp: string;
+    central: string;
+    onCall: string;
+  };
+  productionUrl: string;
+  productionHost: string;
+  homologationUrl: string;
+  homologationHost: string;
+}
 
-export const DEFAULT_VIDEO_LESSONS: VideoLesson[] = [
+export interface PortalContentPayload {
+  dropbox: {
+    url: string;
+    zipDownloadUrl: string;
+    folderTitle: string;
+  };
+  vimeoChannelUrl: string;
+  videoLessons: VideoLesson[];
+  manual: SupportManualPayload;
+}
+
+const DEFAULT_DROPBOX_URL =
+  "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/ANtT3RuihAOgeAyWS_DU-j8?rlkey=kt7dugthnbm5i0yxq0nc00qoj&st=eozgl2gu&e=1&dl=0";
+
+const DEFAULT_DROPBOX_ZIP_URL =
+  "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/ANtT3RuihAOgeAyWS_DU-j8?rlkey=kt7dugthnbm5i0yxq0nc00qoj&st=eozgl2gu&e=1&dl=1";
+
+export const SERVER_MANUAL_TEXT = `======================================================================
+TRUESOFT SISTEMAS - FUNCIONAMENTO DO SUPORTE TÉCNICO
+======================================================================
+
+Acesso ao Sistema:
+Link: https://app.powergestor.com
+Login: 
+Senha:
+
+----------------------------------------------------------------------
+CONTATOS DO SUPORTE:
+----------------------------------------------------------------------
+• Whatsapp do Suporte:
+  (83) 98801-5825
+
+• Central Telefônica do Suporte:
+  (83) 3512-5825 ou (83) 3142-0007
+
+----------------------------------------------------------------------
+FUNCIONAMENTO DO SUPORTE:
+----------------------------------------------------------------------
+Nosso atendimento técnico é estruturado para garantir agilidade e
+eficiência, priorizando chamados críticos que afetam diretamente as
+vendas e a operação da sua empresa. Os atendimentos são classificados
+por nível de urgência (Vermelho, Amarelo e Verde).
+
+----------------------------------------------------------------------
+HORÁRIO DE FUNCIONAMENTO DO SUPORTE:
+----------------------------------------------------------------------
+• Segunda a Sexta: das 08:00 às 18:00
+• Sábado: das 08:00 às 17:00
+
+----------------------------------------------------------------------
+PLANTÃO TÉCNICO:
+----------------------------------------------------------------------
+• Plantão das 18:00 às 22:00 no telefone: (83) 98889-7051
+  (Atendimento emergencial para chamados urgentes e sistema parado)
+
+----------------------------------------------------------------------
+PRAZOS DE ATENDIMENTO E PRIORIDADES:
+----------------------------------------------------------------------
+[VERMELHO - MUITO URGENTE]
+• Prazo de atendimento: de 15 a 20 minutos (prioridade máxima imediata).
+• Escopo:
+  - Problemas no Caixa PDV (TEF, emissão de NFC-e, NF-e de vendas, devoluções);
+  - MDF-e e Romaneio de entrega;
+  - Sistema completamente indisponível ou travado.
+
+[AMARELO - POUCO URGENTE]
+• Prazo de atendimento: em até 1 (uma) Hora.
+• Escopo:
+  - Dúvidas gerais de operação (Financeiro, Comercial, Estoque e módulos);
+  - Entrada de notas fiscais, ajustes de estoque e inventário;
+  - Configuração ou ajustes de etiquetas de preço;
+  - Instalação do sistema em novos computadores;
+  - Instabilidades em módulos que não impeçam a venda imediata.
+  * Obs: Correções técnicas dependem de prazo específico após análise.
+
+[VERDE - NÃO URGENTE]
+• Prazo de atendimento: Agendado de acordo com a necessidade da empresa.
+• Escopo:
+  - Solicitação de novos relatórios e ajustes em relatórios existentes;
+  - Sugestão de novas funcionalidades (mediante viabilidade técnica);
+  - Treinamento com novos colaboradores ou módulos ainda não utilizados;
+  - Solicitação de visitas técnicas.
+
+* Obs Geral: Todos os prazos podem ser encurtados de acordo com a
+  disponibilidade imediata da equipe de analistas da Truesoft.
+
+======================================================================
+Truesoft Sistemas - Suporte Técnico Especializado
+======================================================================
+`;
+
+export const SERVER_VIDEO_LESSONS: VideoLesson[] = [
   {
     id: "1197339970",
     number: 1,
@@ -554,3 +663,34 @@ export const DEFAULT_VIDEO_LESSONS: VideoLesson[] = [
     uploadDate: "2020-05-26 22:12:40"
   }
 ];
+
+export function getPortalContent(): PortalContentPayload {
+  return {
+    dropbox: {
+      url: DEFAULT_DROPBOX_URL,
+      zipDownloadUrl: DEFAULT_DROPBOX_ZIP_URL,
+      folderTitle: "TRUESOFT",
+    },
+    vimeoChannelUrl: "https://vimeo.com/powergestor",
+    videoLessons: SERVER_VIDEO_LESSONS,
+    manual: {
+      text: SERVER_MANUAL_TEXT,
+      filename: "Manual_Suporte_Truesoft.txt",
+      hours: {
+        weekdays: "08:00 às 18:00",
+        saturday: "08:00 às 17:00",
+        onCallLabel: "Plantão (18h às 22h):",
+        onCallPhone: "(83) 98889-7051",
+      },
+      contacts: {
+        whatsapp: "(83) 98801-5825",
+        central: "(83) 3512-5825 / 3142-0007",
+        onCall: "(83) 98889-7051",
+      },
+      productionUrl: "https://app.powergestor.com",
+      productionHost: "app.powergestor.com",
+      homologationUrl: "https://d2towid6322pn6.cloudfront.net/#/login",
+      homologationHost: "d2towid6322pn6.cloudfront.net",
+    },
+  };
+}

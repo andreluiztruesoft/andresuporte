@@ -10,7 +10,7 @@ export interface DropboxItem {
 export interface DropboxInfoResponse {
   success: boolean;
   url: string;
-  zipDownloadUrl: string;
+  zipDownloadUrl?: string;
   folderTitle: string;
   description?: string;
   detectedItems?: DropboxItem[];
@@ -32,6 +32,37 @@ export interface VideoLesson {
   uploadDate?: string;
 }
 
+export interface SupportManualPayload {
+  text: string;
+  filename: string;
+  hours: {
+    weekdays: string;
+    saturday: string;
+    onCallLabel: string;
+    onCallPhone: string;
+  };
+  contacts: {
+    whatsapp: string;
+    central: string;
+    onCall: string;
+  };
+  productionUrl: string;
+  productionHost: string;
+  homologationUrl: string;
+  homologationHost: string;
+}
+
+export interface PortalContentPayload {
+  dropbox: {
+    url: string;
+    zipDownloadUrl: string;
+    folderTitle: string;
+  };
+  vimeoChannelUrl: string;
+  videoLessons: VideoLesson[];
+  manual: SupportManualPayload;
+}
+
 export interface NoteData {
   id: number | null;
   content: string;
@@ -46,5 +77,3 @@ export interface NoteHistoryEntry {
   version: number;
   createdAt: string;
 }
-
-

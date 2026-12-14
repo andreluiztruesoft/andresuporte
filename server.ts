@@ -2,9 +2,21 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
+import { requireAuth } from "./server/auth/session.ts";
+import { registerAuthRoutes } from "./server/routes/auth.ts";
+import { registerPortalRoutes } from "./server/routes/portal.ts";
 import { registerNotesRoutes } from "./server/routes/notes.ts";
 
 const DEFAULT_DROPBOX_URL = "https://www.dropbox.com/scl/fo/8a4q1l47w88ytfyxpn8em/ANtT3RuihAOgeAyWS_DU-j8?rlkey=kt7dugthnbm5i0yxq0nc00qoj&st=eozgl2gu&e=1&dl=0";
+
+function isAllowedDropboxUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && parsed.hostname === "www.dropbox.com";
+  } catch {
+    return false;
+  }
+}
 
 async function startServer() {
   const app = express();
@@ -30,9 +42,12 @@ async function startServer() {
     { name: "PDV1.2.5.exe", isFolder: false, type: "exe" }
   ];
 
-  // API endpoint to fetch and parse Dropbox public folder metadata
-  app.get("/api/dropbox/info", async (req, res) => {
-    const targetUrl = (req.query.url as string) || DEFAULT_DROPBOX_URL;
+  // API endpoint to fetch and parse Dropbox public folder metadata (protected)
+  app.get("/api/dropbox/info", requireAuth, async (req, res) => {
+    const requestedUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+    const targetUrl = requestedUrl && isAllowedDropboxUrl(requestedUrl)
+      ? requestedUrl
+      : DEFAULT_DROPBOX_URL;
 
     // Check cache (valid for 15 minutes)
     if (
@@ -181,8 +196,8 @@ async function startServer() {
     return "Geral";
   }
 
-  // API endpoint for fetching all videos directly from Vimeo profile (supports 50+ videos)
-  app.get("/api/vimeo/videos", async (req, res) => {
+  // API endpoint for fetching all videos directly from Vimeo profile (protected)
+  app.get("/api/vimeo/videos", requireAuth, async (req, res) => {
     const forceRefresh = req.query.force === "true";
     const cacheAge = 30 * 60 * 1000; // 30 minutes
 
@@ -290,10 +305,14 @@ async function startServer() {
     }
   });
 
-  // Legacy endpoint for backward compatibility
-  app.get("/api/vimeo/info", async (req, res) => {
+  // Legacy endpoint for backward compatibility (protected)
+  app.get("/api/vimeo/info", requireAuth, async (req, res) => {
     res.redirect("/api/vimeo/videos");
   });
+
+  // Autenticação diária e conteúdo protegido do portal
+  registerAuthRoutes(app);
+  registerPortalRoutes(app);
 
   // Bloco de Notas API (Neon PostgreSQL)
   registerNotesRoutes(app);

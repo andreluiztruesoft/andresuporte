@@ -1,37 +1,42 @@
 import React, { useState } from 'react';
-import { 
-  FileText, 
-  Download, 
-  Copy, 
-  Check, 
-  Phone, 
-  MessageSquare, 
-  Clock, 
-  AlertTriangle, 
+import {
+  FileText,
+  Download,
+  Copy,
+  Check,
+  Phone,
+  Clock,
+  AlertTriangle,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
 } from 'lucide-react';
-import { downloadSupportManualTxt, TRUESOFT_MANUAL_TEXT } from '../utils/supportManual';
+import { SupportManualPayload } from '../types';
+import { downloadSupportManualTxt } from '../utils/supportManual';
 
-export const SupportManualSection: React.FC = () => {
+interface SupportManualSectionProps {
+  manual: SupportManualPayload;
+}
+
+export const SupportManualSection: React.FC<SupportManualSectionProps> = ({
+  manual,
+}) => {
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
 
   const handleDownload = () => {
-    downloadSupportManualTxt('Manual_Suporte_Truesoft.txt');
+    downloadSupportManualTxt(manual.text, manual.filename);
     setDownloaded(true);
     setTimeout(() => setDownloaded(false), 2500);
   };
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(TRUESOFT_MANUAL_TEXT);
+    navigator.clipboard.writeText(manual.text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   return (
     <div id="support-manual-container" className="space-y-5">
-      
       {/* Action Header Card with Download Button */}
       <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -51,7 +56,7 @@ export const SupportManualSection: React.FC = () => {
             <button
               id="copy-manual-text-btn"
               onClick={handleCopy}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-700 transition-colors inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-700 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
               title="Copiar texto completo"
             >
               {copied ? (
@@ -99,15 +104,15 @@ export const SupportManualSection: React.FC = () => {
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Segunda a Sexta:</span>
-                <span className="text-slate-200 font-medium">08:00 às 18:00</span>
+                <span className="text-slate-200 font-medium">{manual.hours.weekdays}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Sábado:</span>
-                <span className="text-slate-200 font-medium">08:00 às 17:00</span>
+                <span className="text-slate-200 font-medium">{manual.hours.saturday}</span>
               </div>
               <div className="flex justify-between items-center pt-1 border-t border-slate-800/80">
-                <span className="text-rose-400 font-semibold">Plantão (18h às 22h):</span>
-                <span className="font-mono text-rose-300 font-semibold">(83) 98889-7051</span>
+                <span className="text-rose-400 font-semibold">{manual.hours.onCallLabel}</span>
+                <span className="font-mono text-rose-300 font-semibold">{manual.hours.onCallPhone}</span>
               </div>
             </div>
           </div>
@@ -121,20 +126,19 @@ export const SupportManualSection: React.FC = () => {
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Whatsapp:</span>
-                <span className="font-mono text-emerald-400 font-semibold">(83) 98801-5825</span>
+                <span className="font-mono text-emerald-400 font-semibold">{manual.contacts.whatsapp}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Central Telefônica:</span>
-                <span className="font-mono text-slate-200 font-semibold">(83) 3512-5825 / 3142-0007</span>
+                <span className="font-mono text-slate-200 font-semibold">{manual.contacts.central}</span>
               </div>
               <div className="flex justify-between items-center pt-1 border-t border-slate-800/80">
                 <span className="text-slate-400">Plantão:</span>
-                <span className="font-mono text-slate-200 font-semibold">(83) 98889-7051</span>
+                <span className="font-mono text-slate-200 font-semibold">{manual.contacts.onCall}</span>
               </div>
             </div>
           </div>
         </div>
-
       </div>
 
       {/* Prioridades de Atendimento */}
@@ -200,12 +204,12 @@ export const SupportManualSection: React.FC = () => {
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5 text-slate-500" />
-            Estrutura do Arquivo Manual_Suporte_Truesoft.txt
+            Estrutura do Arquivo {manual.filename}
           </span>
 
           <button
             onClick={handleDownload}
-            className="text-xs text-blue-400 hover:text-blue-300 hover:underline flex items-center gap-1 font-medium"
+            className="text-xs text-blue-400 hover:text-blue-300 hover:underline flex items-center gap-1 font-medium cursor-pointer"
           >
             <Download className="w-3 h-3" />
             <span>Baixar .TXT</span>
@@ -213,7 +217,7 @@ export const SupportManualSection: React.FC = () => {
         </div>
 
         <pre className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-56 leading-relaxed whitespace-pre-wrap selection:bg-blue-600">
-          {TRUESOFT_MANUAL_TEXT}
+          {manual.text}
         </pre>
       </div>
 
@@ -228,13 +232,13 @@ export const SupportManualSection: React.FC = () => {
                 Power Gestor &bull; Produção:
               </span>
               <code className="text-[11px] font-mono text-emerald-400 truncate block">
-                app.powergestor.com
+                {manual.productionHost}
               </code>
             </div>
           </div>
 
           <a
-            href="https://app.powergestor.com"
+            href={manual.productionUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-medium inline-flex items-center gap-1 transition-colors shrink-0 cursor-pointer shadow-xs"
@@ -254,13 +258,13 @@ export const SupportManualSection: React.FC = () => {
                 Power Gestor &bull; Homologação:
               </span>
               <code className="text-[11px] font-mono text-amber-400 truncate block">
-                d2towid6322pn6.cloudfront.net
+                {manual.homologationHost}
               </code>
             </div>
           </div>
 
           <a
-            href="https://d2towid6322pn6.cloudfront.net/#/login"
+            href={manual.homologationUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 hover:text-amber-200 border border-amber-500/30 rounded-lg font-medium inline-flex items-center gap-1 transition-colors shrink-0 cursor-pointer shadow-xs"
@@ -271,7 +275,6 @@ export const SupportManualSection: React.FC = () => {
           </a>
         </div>
       </div>
-
     </div>
   );
 };

@@ -1,4 +1,5 @@
-import type { Express, Request, Response } from "express";
+import type { Express, NextFunction, Request, Response } from "express";
+import { requireAuth } from "../auth/session.ts";
 import { DatabaseConfigurationError } from "../db/client.ts";
 import { neonNotesRepository, type NotesRepository } from "../db/notesRepository.ts";
 
@@ -6,9 +7,15 @@ const MAX_CONTENT_LENGTH = 1_000_000; // 1M characters
 
 export function registerNotesRoutes(
   app: Express,
-  repository: NotesRepository = neonNotesRepository
+  repository: NotesRepository = neonNotesRepository,
+  options: { requireAuthentication?: boolean } = { requireAuthentication: true }
 ) {
-  app.get("/api/notes", async (_req: Request, res: Response) => {
+  const authMiddleware =
+    options.requireAuthentication === false
+      ? (_req: Request, _res: Response, next: NextFunction) => next()
+      : requireAuth;
+
+  app.get("/api/notes", authMiddleware, async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const result = await repository.getNote();
@@ -111,6 +118,6 @@ export function registerNotesRoutes(
     }
   };
 
-  app.put("/api/notes", handleSaveNote);
-  app.post("/api/notes", handleSaveNote);
+  app.put("/api/notes", authMiddleware, handleSaveNote);
+  app.post("/api/notes", authMiddleware, handleSaveNote);
 }

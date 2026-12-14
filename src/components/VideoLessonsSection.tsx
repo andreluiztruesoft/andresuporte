@@ -16,7 +16,7 @@ import { downloadShortcut, downloadAllShortcutsAsZip } from '../utils/shortcut';
 
 interface VideoLessonsSectionProps {
   lessons: VideoLesson[];
-  onUpdateLessons: (lessons: VideoLesson[]) => void;
+  vimeoChannelUrl: string;
   onSyncVimeo?: (force: boolean) => Promise<void>;
   isSyncing?: boolean;
   syncMessage?: string | null;
@@ -24,7 +24,7 @@ interface VideoLessonsSectionProps {
 
 export const VideoLessonsSection: React.FC<VideoLessonsSectionProps> = ({
   lessons,
-  onUpdateLessons,
+  vimeoChannelUrl,
   onSyncVimeo,
   isSyncing = false,
   syncMessage = null,
@@ -60,7 +60,11 @@ export const VideoLessonsSection: React.FC<VideoLessonsSectionProps> = ({
   const handleDownloadAll = async () => {
     try {
       setDownloadingZip(true);
-      await downloadAllShortcutsAsZip(lessons, 'Atalhos - Video Aulas Power Gestor');
+      await downloadAllShortcutsAsZip(
+        lessons,
+        vimeoChannelUrl,
+        'Atalhos - Video Aulas Power Gestor'
+      );
     } catch (err) {
       console.error('Erro ao gerar arquivo zip de atalhos:', err);
     } finally {
@@ -105,11 +109,11 @@ export const VideoLessonsSection: React.FC<VideoLessonsSectionProps> = ({
             )}
             
             <a
-              href="https://vimeo.com/powergestor"
+              href={vimeoChannelUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-700 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-              title="Visitar canal vimeo.com/powergestor"
+              title="Visitar canal no Vimeo"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>Canal Vimeo</span>

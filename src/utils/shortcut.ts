@@ -9,7 +9,7 @@ export function downloadShortcut(title: string, url: string, prefixNumber?: numb
   const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
   const numPrefix = prefixNumber !== undefined ? `${String(prefixNumber).padStart(2, '0')} - ` : '';
   const filename = `${numPrefix}${safeTitle}.url`;
-  
+
   const content = `[InternetShortcut]\r\nURL=${url}\r\nIconIndex=0\r\n`;
   const blob = new Blob([content], { type: 'application/internet-shortcut;charset=utf-8' });
   const link = document.createElement('a');
@@ -27,16 +27,17 @@ export function downloadShortcut(title: string, url: string, prefixNumber?: numb
  */
 export async function downloadAllShortcutsAsZip(
   lessons: VideoLesson[],
-  folderName = 'Atalhos - Video Aulas Power Gestor'
+  channelUrl: string,
+  folderName = 'Atalhos - Video Aulas'
 ) {
   const zip = new JSZip();
   const folder = zip.folder(folderName) || zip;
 
-  // General channel shortcut
-  const generalContent = `[InternetShortcut]\r\nURL=https://vimeo.com/powergestor\r\nIconIndex=0\r\n`;
-  folder.file(`00 - Canal Completo de Video Aulas Power Gestor.url`, generalContent);
+  if (channelUrl) {
+    const generalContent = `[InternetShortcut]\r\nURL=${channelUrl}\r\nIconIndex=0\r\n`;
+    folder.file(`00 - Canal Completo de Video Aulas.url`, generalContent);
+  }
 
-  // All individual lesson shortcuts
   lessons.forEach((lesson, index) => {
     const num = String(lesson.number || index + 1).padStart(2, '0');
     const safeTitle = lesson.title.replace(/[\\/:*?"<>|]/g, '-').trim();

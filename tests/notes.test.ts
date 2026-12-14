@@ -2,8 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
+import crypto from "node:crypto";
+import {
+  createSessionToken,
+  getTodayAccessInfo,
+  verifySessionToken,
+} from "../server/auth/session.ts";
+import { registerAuthRoutes } from "../server/routes/auth.ts";
+import { registerPortalRoutes } from "../server/routes/portal.ts";
 import { registerNotesRoutes } from "../server/routes/notes.ts";
 import { DatabaseConfigurationError } from "../server/db/client.ts";
+import type { DailyPasswordRepository } from "../server/db/dailyPasswordRepository.ts";
 import {
   MAX_HISTORY_ENTRIES,
   type GetNoteResult,
@@ -155,7 +164,7 @@ class InMemoryTestNotesRepository implements NotesRepository {
 async function createTestServer(repo: NotesRepository) {
   const app = express();
   app.use(express.json({ limit: "2mb" }));
-  registerNotesRoutes(app, repo);
+  registerNotesRoutes(app, repo, { requireAuthentication: false });
 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -355,7 +364,7 @@ test("Missing DATABASE_URL returns clean 503 error", async () => {
   }
 });
 
-test("Vercel api/notes handler handles GET, PUT validation, and unsupported methods cleanly", async () => {
+test("Vercel api/notes handler enforces 401 without token and handles GET/PUT/DELETE with valid token", async () => {
   const { default: vercelNotesHandler } = await import("../api/notes.ts");
   const server = http.createServer((req, res) => {
     void vercelNotesHandler(req, res);
@@ -364,9 +373,15 @@ test("Vercel api/notes handler handles GET, PUT validation, and unsupported meth
   const addr = server.address();
   assert(addr && typeof addr !== "string");
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token } = createSessionToken();
 
   try {
-    const getRes = await fetch(`${baseUrl}/api/notes`);
+    const unauthGet = await fetch(`${baseUrl}/api/notes`);
+    assert.equal(unauthGet.status, 401);
+
+    const getRes = await fetch(`${baseUrl}/api/notes`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     assert.equal(getRes.status, 503);
     const getData = await getRes.json();
     assert.equal(getData.success, false);
@@ -374,7 +389,10 @@ test("Vercel api/notes handler handles GET, PUT validation, and unsupported meth
 
     const badPutRes = await fetch(`${baseUrl}/api/notes`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ content: 999 }),
     });
     assert.equal(badPutRes.status, 400);
@@ -405,7 +423,7 @@ test("notesService never produces [object Object] when backend returns nested er
 
   try {
     await assert.rejects(
-      () => fetchNote(),
+      () => fetchNote("dummy-token"),
       (err: unknown) => {
         assert(err instanceof Error);
         assert.notEqual(err.message, "[object Object]");
@@ -415,5 +433,159 @@ test("notesService never produces [object Object] when backend returns nested er
     );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("Daily rotating password uses DDMMYYYY format in America/Sao_Paulo and rejects previous day tokens", () => {
+  const dec14 = new Date("2026-12-14T15:00:00.000Z");
+  const dec15 = new Date("2026-12-15T15:00:00.000Z");
+
+  const info14 = getTodayAccessInfo(dec14);
+  const info15 = getTodayAccessInfo(dec15);
+
+  assert.equal(info14.accessDate, "2026-12-14");
+  assert.equal(info14.expectedPassword, "14122026");
+  assert.equal(info15.accessDate, "2026-12-15");
+  assert.equal(info15.expectedPassword, "15122026");
+
+  const yesterdaySession = createSessionToken(dec14);
+  assert.ok(verifySessionToken(`Bearer ${yesterdaySession.token}`, dec14));
+  assert.equal(verifySessionToken(`Bearer ${yesterdaySession.token}`, dec15), null);
+});
+
+test("Auth gate blocks portal and notes before login, issues token for today's password, and rate-limits brute force", async () => {
+  const notesRepo = new InMemoryTestNotesRepository();
+  const dailyPasswordsByDate = new Map<string, string>();
+
+  const dailyRepo: DailyPasswordRepository = {
+    async verifyPasswordForToday(submitted: string) {
+      const { accessDate, expectedPassword } = getTodayAccessInfo();
+      if (!dailyPasswordsByDate.has(accessDate)) {
+        const salt = crypto.randomBytes(8).toString("hex");
+        const hash = crypto.scryptSync(expectedPassword, salt, 32).toString("hex");
+        dailyPasswordsByDate.set(accessDate, `${salt}:${hash}`);
+      }
+      const [salt, expectedHex] = dailyPasswordsByDate.get(accessDate)!.split(":");
+      const derived = crypto.scryptSync(submitted.trim(), salt, 32);
+      const expected = Buffer.from(expectedHex, "hex");
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    },
+  };
+
+  const app = express();
+  app.use(express.json({ limit: "2mb" }));
+  registerAuthRoutes(app, dailyRepo);
+  registerPortalRoutes(app);
+  registerNotesRoutes(app, notesRepo, { requireAuthentication: true });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. Unauthenticated requests to portal and notes must fail with 401
+    const unauthPortal = await fetch(`${baseUrl}/api/portal`);
+    assert.equal(unauthPortal.status, 401);
+    const unauthNotes = await fetch(`${baseUrl}/api/notes`);
+    assert.equal(unauthNotes.status, 401);
+
+    // 2. Wrong password returns 401
+    const wrongLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.1" },
+      body: JSON.stringify({ password: "01012020" }),
+    });
+    assert.equal(wrongLogin.status, 401);
+
+    // 3. Today's DDMMYYYY password generates DB hash entry and returns token
+    const { expectedPassword, accessDate } = getTodayAccessInfo();
+    const okLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.1" },
+      body: JSON.stringify({ password: expectedPassword }),
+    });
+    assert.equal(okLogin.status, 200);
+    const loginData = await okLogin.json();
+    assert.equal(loginData.success, true);
+    assert.equal(loginData.accessDate, accessDate);
+    assert.ok(typeof loginData.token === "string" && loginData.token.includes("."));
+    assert.ok(dailyPasswordsByDate.has(accessDate));
+
+    // 4. Authenticated requests succeed
+    const portalRes = await fetch(`${baseUrl}/api/portal`, {
+      headers: { Authorization: `Bearer ${loginData.token}` },
+    });
+    assert.equal(portalRes.status, 200);
+    const portalData = await portalRes.json();
+    assert.equal(portalData.success, true);
+    assert.ok(portalData.portal.dropbox.url.includes("dropbox.com"));
+    assert.equal(portalData.portal.videoLessons.length, 50);
+
+    const notesRes = await fetch(`${baseUrl}/api/notes`, {
+      headers: { Authorization: `Bearer ${loginData.token}` },
+    });
+    assert.equal(notesRes.status, 200);
+
+    // 5. Rate limiting kicks in after 10 wrong attempts from another IP
+    for (let i = 0; i < 10; i++) {
+      const r = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.99" },
+        body: JSON.stringify({ password: "99999999" }),
+      });
+      assert.equal(r.status, 401);
+    }
+    const throttled = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.99" },
+      body: JSON.stringify({ password: expectedPassword }),
+    });
+    assert.equal(throttled.status, 429);
+  } finally {
+    server.close();
+  }
+});
+
+test("Vercel api/auth/login and api/portal handlers enforce auth and serve portal content after login", async () => {
+  const { default: vercelLoginHandler } = await import("../api/auth/login.ts");
+  const { default: vercelPortalHandler } = await import("../api/portal.ts");
+
+  const server = http.createServer((req, res) => {
+    if (req.url?.startsWith("/api/auth/login")) {
+      void vercelLoginHandler(req, res);
+    } else {
+      void vercelPortalHandler(req, res);
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const unauthPortal = await fetch(`${baseUrl}/api/portal`);
+    assert.equal(unauthPortal.status, 401);
+
+    const { expectedPassword } = getTodayAccessInfo();
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: expectedPassword }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginData = await loginRes.json();
+    assert.ok(loginData.token);
+
+    const portalRes = await fetch(`${baseUrl}/api/portal`, {
+      headers: { Authorization: `Bearer ${loginData.token}` },
+    });
+    assert.equal(portalRes.status, 200);
+    const portalData = await portalRes.json();
+    assert.equal(portalData.portal.videoLessons.length, 50);
+    assert.ok(portalData.portal.manual.text.includes("TRUESOFT SISTEMAS"));
+  } finally {
+    server.close();
   }
 });

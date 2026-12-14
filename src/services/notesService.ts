@@ -1,4 +1,5 @@
 import { NoteData, NoteHistoryEntry } from '../types';
+import { UnauthorizedError } from './authService';
 
 export interface NoteApiResponse {
   success: boolean;
@@ -41,19 +42,30 @@ function extractErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function fetchNote(): Promise<{
+export async function fetchNote(token?: string): Promise<{
   note: NoteData;
   history: NoteHistoryEntry[];
 }> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const response = await fetch('/api/notes', {
     method: 'GET',
-    headers: {
-      Accept: 'application/json',
-    },
+    headers,
     cache: 'no-store',
   });
 
   const data = (await response.json().catch(() => null)) as NoteApiResponse | null;
+
+  if (response.status === 401) {
+    throw new UnauthorizedError(
+      extractErrorMessage(data, 'Sessão expirada. Digite a senha do dia novamente.')
+    );
+  }
 
   if (!response.ok || !data?.success || !data.note) {
     throw new Error(
@@ -74,17 +86,23 @@ export async function persistNote(params: {
   content: string;
   sessionId: string;
   clientSeq: number;
+  token?: string;
 }): Promise<{
   note: NoteData;
   applied: boolean;
   historyEntry: NoteHistoryEntry | null;
 }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (params.token) {
+    headers.Authorization = `Bearer ${params.token}`;
+  }
+
   const response = await fetch('/api/notes', {
     method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
+    headers,
     body: JSON.stringify({
       content: params.content,
       sessionId: params.sessionId,
@@ -93,6 +111,12 @@ export async function persistNote(params: {
   });
 
   const data = (await response.json().catch(() => null)) as NoteApiResponse | null;
+
+  if (response.status === 401) {
+    throw new UnauthorizedError(
+      extractErrorMessage(data, 'Sessão expirada. Digite a senha do dia novamente.')
+    );
+  }
 
   if (!response.ok || !data?.success || !data.note) {
     throw new Error(
@@ -110,19 +134,28 @@ export async function persistNote(params: {
   };
 }
 
-export function beaconSaveNote(params: {
+export function keepaliveSaveNote(params: {
   content: string;
   sessionId: string;
   clientSeq: number;
+  token: string;
 }): void {
-  if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') {
+  if (typeof fetch !== 'function' || !params.token) {
     return;
   }
-  const payload = JSON.stringify({
-    content: params.content,
-    sessionId: params.sessionId,
-    clientSeq: params.clientSeq,
-  });
-  const blob = new Blob([payload], { type: 'application/json' });
-  navigator.sendBeacon('/api/notes', blob);
+
+  void fetch('/api/notes', {
+    method: 'PUT',
+    keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${params.token}`,
+    },
+    body: JSON.stringify({
+      content: params.content,
+      sessionId: params.sessionId,
+      clientSeq: params.clientSeq,
+    }),
+  }).catch(() => {});
 }

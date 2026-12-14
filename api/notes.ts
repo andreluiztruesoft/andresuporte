@@ -1,13 +1,91 @@
+import crypto from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 
 const DEFAULT_NOTE_KEY = "default";
 const MAX_CONTENT_LENGTH = 1_000_000;
 const MAX_HISTORY_ENTRIES = 100;
+const DEFAULT_TIMEZONE = "America/Sao_Paulo";
+
+declare global {
+  var __truesoftSessionSecret: Buffer | undefined;
+}
 
 let pooledSqlInstance: NeonQueryFunction<false, false> | null = null;
 let unpooledSqlInstance: NeonQueryFunction<false, false> | null = null;
 let schemaReadyPromise: Promise<void> | null = null;
+
+function getTodayDateString(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: DEFAULT_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+
+  const year = parts.find((p) => p.type === "year")?.value ?? "1970";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+function getSigningKey(): Buffer {
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) {
+    return crypto.createHash("sha256").update(configured).digest();
+  }
+  const dbUrl = process.env.DATABASE_URL?.trim();
+  if (dbUrl) {
+    return crypto
+      .createHmac("sha256", "truesoft-session-key-v1")
+      .update(dbUrl)
+      .digest();
+  }
+  if (!globalThis.__truesoftSessionSecret) {
+    globalThis.__truesoftSessionSecret = crypto.randomBytes(32);
+  }
+  return globalThis.__truesoftSessionSecret;
+}
+
+function verifySessionToken(authHeader: string | undefined): boolean {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return false;
+  }
+  const token = authHeader.slice("Bearer ".length).trim();
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0) return false;
+
+  const encodedPayload = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  if (!encodedPayload || !providedSig) return false;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getSigningKey())
+    .update(encodedPayload)
+    .digest("base64url");
+
+  const providedBuf = Buffer.from(providedSig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (
+    providedBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(providedBuf, expectedBuf)
+  ) {
+    return false;
+  }
+
+  try {
+    const raw = Buffer.from(encodedPayload, "base64url").toString("utf8");
+    const parsed = JSON.parse(raw) as { d?: unknown; exp?: unknown };
+    return (
+      typeof parsed.d === "string" &&
+      parsed.d === getTodayDateString() &&
+      typeof parsed.exp === "number" &&
+      Date.now() < parsed.exp
+    );
+  } catch {
+    return false;
+  }
+}
 
 class DatabaseConfigurationError extends Error {
   constructor(message: string) {
@@ -83,6 +161,18 @@ const MIGRATIONS: Array<{ name: string; statements: string[] }> = [
        WHERE NOT EXISTS (
          SELECT 1 FROM note_history h WHERE h.note_key = n.note_key
        )`,
+    ],
+  },
+  {
+    name: "003_create_daily_passwords_table",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS daily_access_passwords (
+        id SERIAL PRIMARY KEY,
+        access_date DATE NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_access_passwords_date ON daily_access_passwords (access_date)`,
     ],
   },
 ];
@@ -200,6 +290,21 @@ export default async function handler(
   res: ServerResponse
 ) {
   const method = (req.method || "GET").toUpperCase();
+
+  if (method !== "GET" && method !== "PUT" && method !== "POST") {
+    res.setHeader("Allow", "GET, PUT, POST");
+    return sendJson(res, 405, {
+      success: false,
+      error: "Método não permitido.",
+    });
+  }
+
+  if (!verifySessionToken(req.headers.authorization)) {
+    return sendJson(res, 401, {
+      success: false,
+      error: "Acesso não autorizado. Digite a senha do dia para continuar.",
+    });
+  }
 
   if (method === "GET") {
     try {

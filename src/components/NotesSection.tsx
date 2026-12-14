@@ -13,10 +13,11 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { NoteHistoryEntry } from '../types';
+import { UnauthorizedError } from '../services/authService';
 import {
   fetchNote,
   persistNote,
-  beaconSaveNote,
+  keepaliveSaveNote,
 } from '../services/notesService';
 
 type SaveVisualState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
@@ -60,7 +61,15 @@ function formatHistoryDateTime(isoString: string): string {
   });
 }
 
-export const NotesSection: React.FC = () => {
+interface NotesSectionProps {
+  authToken: string;
+  onUnauthorized: () => void;
+}
+
+export const NotesSection: React.FC<NotesSectionProps> = ({
+  authToken,
+  onUnauthorized,
+}) => {
   const [content, setContent] = useState<string>('');
   const [history, setHistory] = useState<NoteHistoryEntry[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
@@ -110,7 +119,7 @@ export const NotesSection: React.FC = () => {
     isLoadedRef.current = false;
 
     try {
-      const result = await fetchNote();
+      const result = await fetchNote(authToken);
       if (!isMountedRef.current) return;
 
       contentRef.current = result.note.content;
@@ -124,6 +133,10 @@ export const NotesSection: React.FC = () => {
       setSaveError(null);
     } catch (error) {
       if (!isMountedRef.current) return;
+      if (error instanceof UnauthorizedError) {
+        onUnauthorized();
+        return;
+      }
       const message =
         error instanceof Error
           ? error.message
@@ -134,7 +147,7 @@ export const NotesSection: React.FC = () => {
         setIsLoading(false);
       }
     }
-  }, []);
+  }, [authToken, onUnauthorized]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -153,20 +166,22 @@ export const NotesSection: React.FC = () => {
           content: contentRef.current,
           sessionId: sessionIdRef.current,
           clientSeq: seq,
+          token: authToken,
         }).catch(() => {});
       }
     };
-  }, [loadInitialNote, clearDebounceTimer]);
+  }, [authToken, loadInitialNote, clearDebounceTimer]);
 
   // Emergency flush if user closes/reloads the browser while changes are unsaved
   useEffect(() => {
     const handlePageHide = () => {
       if (isLoadedRef.current && localRevisionRef.current > savedRevisionRef.current) {
         const seq = ++clientSeqRef.current;
-        beaconSaveNote({
+        keepaliveSaveNote({
           content: contentRef.current,
           sessionId: sessionIdRef.current,
           clientSeq: seq,
+          token: authToken,
         });
       }
     };
@@ -184,7 +199,7 @@ export const NotesSection: React.FC = () => {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, []);
+  }, [authToken]);
 
   // Serialized save execution guaranteeing newest content prevails and no concurrent save conflicts
   const executeSave = useCallback(
@@ -218,6 +233,7 @@ export const NotesSection: React.FC = () => {
             content: payloadContent,
             sessionId: sessionIdRef.current,
             clientSeq: seq,
+            token: authToken,
           });
 
           savedRevisionRef.current = Math.max(
@@ -259,6 +275,10 @@ export const NotesSection: React.FC = () => {
 
           return true;
         } catch (error) {
+          if (error instanceof UnauthorizedError) {
+            onUnauthorized();
+            return false;
+          }
           const message =
             error instanceof Error
               ? error.message
@@ -299,7 +319,7 @@ export const NotesSection: React.FC = () => {
         }
       }
     },
-    [clearDebounceTimer]
+    [authToken, clearDebounceTimer, onUnauthorized]
   );
 
   const applyContentChange = useCallback(
