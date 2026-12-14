@@ -388,15 +388,15 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
   return (
     <div id="notes-section-container" className="space-y-4">
       {/* Main Notepad Card */}
-      <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+      <div className="bg-[#111a2e] border border-slate-700/80 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
         {/* Header Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/70">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-700/80">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <div className="p-1.5 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-400">
+              <div className="p-1.5 rounded-lg bg-blue-500/20 border border-blue-400/40 text-sky-300">
                 <StickyNote className="w-4 h-4" />
               </div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-100">
+              <h2 className="text-base sm:text-lg font-bold text-slate-50 tracking-tight">
                 Bloco de Notas
               </h2>
 
@@ -404,48 +404,48 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
               {!isLoading && !loadError && (
                 <div
                   id="notes-save-status"
-                  className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-lg border ${
+                  className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-lg border ${
                     saveState === 'error'
-                      ? 'bg-rose-950/40 border-rose-500/35'
+                      ? 'bg-rose-950/75 border-rose-500/55'
                       : saveState === 'saved'
-                        ? 'bg-emerald-950/40 border-emerald-500/30'
-                        : 'bg-slate-950/70 border-slate-700/70'
+                        ? 'bg-emerald-950/70 border-emerald-500/45'
+                        : 'bg-slate-950 border-slate-700'
                   }`}
                 >
                   {saveState === 'saving' && (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
-                      <span className="text-blue-300">Salvando...</span>
+                      <Loader2 className="w-3.5 h-3.5 text-sky-300 animate-spin" />
+                      <span className="text-sky-200">Salvando...</span>
                     </>
                   )}
                   {saveState === 'pending' && (
                     <>
-                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                      <span className="text-amber-300">Salvando...</span>
+                      <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
+                      <span className="text-amber-200">Salvando...</span>
                     </>
                   )}
                   {saveState === 'saved' && (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-emerald-300">
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      <span className="text-emerald-200">
                         Salvo automaticamente
                       </span>
                     </>
                   )}
                   {saveState === 'error' && (
                     <>
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
-                      <span className="text-rose-300">Erro ao salvar</span>
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-300" />
+                      <span className="text-rose-200">Erro ao salvar</span>
                     </>
                   )}
                   {saveState === 'idle' && (
-                    <span className="text-slate-400">Pronto para digitar</span>
+                    <span className="text-slate-300">Pronto para digitar</span>
                   )}
                 </div>
               )}
             </div>
 
-            <p className="text-xs text-slate-400">
+            <p className="text-xs sm:text-sm text-slate-300">
               Suas anotações são salvas automaticamente enquanto você digita.
             </p>
           </div>
@@ -457,7 +457,7 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
                 type="button"
                 onClick={() => void handleManualSave()}
                 disabled={isManualSaving}
-                className="px-3 py-2 bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 hover:text-white text-xs font-medium rounded-xl border border-rose-500/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3 py-2 bg-rose-950/75 hover:bg-rose-900/80 text-rose-100 text-xs font-semibold rounded-xl border border-rose-500/55 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Tentar novamente</span>
@@ -469,7 +469,7 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
               type="button"
               onClick={() => void handleManualSave()}
               disabled={isLoading || Boolean(loadError) || isManualSaving}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800/60 disabled:text-slate-300 text-white font-semibold text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-blue-600/20 active:scale-[0.99] flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 text-white font-semibold text-xs sm:text-sm rounded-xl transition-colors shadow-lg shadow-blue-950/40 active:scale-[0.99] flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               {isManualSaving ? (
                 <>
@@ -490,10 +490,10 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
         {saveState === 'error' && saveError && (
           <div
             role="alert"
-            className="p-3 bg-rose-950/35 border border-rose-500/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-200"
+            className="p-3 bg-rose-950/70 border border-rose-500/50 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-100"
           >
             <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
               <span>
                 {saveError} Seu texto permanece na tela — clique em{' '}
                 <strong>Salvar</strong> ou em <strong>Tentar novamente</strong>.
@@ -504,22 +504,22 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
 
         {/* Loading State / Initial Error State / Main Editor */}
         {isLoading ? (
-          <div className="min-h-[54vh] bg-slate-950/70 border border-slate-800/80 rounded-xl flex flex-col items-center justify-center gap-3 text-slate-400">
-            <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />
+          <div className="min-h-[54vh] bg-slate-950 border border-slate-700 rounded-xl flex flex-col items-center justify-center gap-3 text-slate-300">
+            <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
             <span className="text-xs sm:text-sm">
               Carregando suas anotações...
             </span>
           </div>
         ) : loadError ? (
-          <div className="min-h-[54vh] bg-slate-950/70 border border-rose-500/30 rounded-xl flex flex-col items-center justify-center gap-4 p-6 text-center">
-            <div className="p-3 rounded-full bg-rose-950/50 border border-rose-500/30 text-rose-400">
+          <div className="min-h-[54vh] bg-slate-950 border border-rose-500/45 rounded-xl flex flex-col items-center justify-center gap-4 p-6 text-center">
+            <div className="p-3 rounded-full bg-rose-950/75 border border-rose-500/45 text-rose-300">
               <AlertCircle className="w-6 h-6" />
             </div>
             <div className="space-y-1 max-w-md">
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-slate-50">
                 Não foi possível carregar o Bloco de Notas
               </h3>
-              <p className="text-xs text-slate-400">{loadError}</p>
+              <p className="text-xs text-slate-300">{loadError}</p>
             </div>
             <button
               type="button"
@@ -540,11 +540,11 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
               placeholder="Escreva livremente suas anotações, lembretes, comandos ou informações importantes aqui..."
               spellCheck={true}
               aria-label="Conteúdo do Bloco de Notas"
-              className="w-full min-h-[50vh] sm:min-h-[54vh] p-4 sm:p-5 bg-slate-950/90 border border-slate-800 focus:border-blue-500/70 rounded-xl text-sm text-slate-200 placeholder:text-slate-600 leading-relaxed font-sans resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
+              className="w-full min-h-[50vh] sm:min-h-[54vh] p-4 sm:p-5 bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl text-[15px] text-slate-100 placeholder:text-slate-400 leading-relaxed font-sans resize-y focus:outline-none focus:ring-2 focus:ring-sky-400/20 transition-colors"
             />
 
             {/* Subtle Metadata Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1 font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-1 font-mono tabular-nums">
               <div className="flex items-center gap-3">
                 <span>{content.length} caracteres</span>
                 <span>&bull;</span>
@@ -560,7 +560,7 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
             {/* Collapsible Modification History Panel (starts collapsed) */}
             <div
               id="notes-history-panel"
-              className="bg-slate-950/70 border border-slate-800/80 rounded-xl overflow-hidden"
+              className="bg-[#0f172a] border border-slate-700 rounded-xl overflow-hidden"
             >
               <button
                 id="notes-history-toggle-btn"
@@ -568,19 +568,19 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
                 onClick={() => setIsHistoryOpen((prev) => !prev)}
                 aria-expanded={isHistoryOpen}
                 aria-controls="notes-history-list"
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-900/70 transition-colors cursor-pointer"
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-800/70 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <History className="w-4 h-4 text-blue-400 shrink-0" />
-                  <span className="text-xs font-semibold text-slate-200">
+                  <History className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span className="text-xs sm:text-sm font-semibold text-slate-100">
                     Histórico de modificações
                   </span>
-                  <span className="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded-md border border-slate-800">
-                    {history.length} / {MAX_HISTORY_ITEMS}
+                  <span className="text-xs font-mono tabular-nums text-slate-300">
+                    ({history.length} / {MAX_HISTORY_ITEMS})
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-xs text-slate-400 shrink-0">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300 shrink-0">
                   <span className="hidden sm:inline">
                     {isHistoryOpen ? 'Recolher' : 'Visualizar'}
                   </span>
@@ -595,24 +595,24 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
               {isHistoryOpen && (
                 <div
                   id="notes-history-list"
-                  className="border-t border-slate-800/80 max-h-80 overflow-y-auto divide-y divide-slate-800/60"
+                  className="border-t border-slate-700 max-h-80 overflow-y-auto divide-y divide-slate-800"
                 >
                   {history.length === 0 ? (
-                    <div className="p-5 text-center text-xs text-slate-500">
+                    <div className="p-5 text-center text-xs sm:text-sm text-slate-300">
                       Nenhuma modificação registrada até o momento.
                     </div>
                   ) : (
                     history.map((entry) => (
                       <div
                         key={entry.id}
-                        className="p-3.5 sm:p-4 space-y-2 hover:bg-slate-900/40 transition-colors"
+                        className="p-3.5 sm:p-4 space-y-2 hover:bg-slate-800/45 transition-colors"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[11px] font-mono">
-                            <span className="text-blue-300 font-semibold">
+                          <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+                            <span className="text-sky-300 font-semibold">
                               {formatHistoryDateTime(entry.createdAt)}
                             </span>
-                            <span className="text-slate-500">
+                            <span className="text-slate-400">
                               &bull; v{entry.version}
                             </span>
                           </div>
@@ -620,7 +620,7 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRestoreVersion(entry)}
-                            className="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white text-[11px] font-medium rounded-lg border border-slate-700/70 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium rounded-lg border border-slate-600 transition-colors inline-flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                             title="Restaurar este conteúdo para o bloco de notas"
                           >
                             <RotateCcw className="w-3 h-3" />
@@ -629,11 +629,11 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
                         </div>
 
                         {entry.content.length === 0 ? (
-                          <p className="text-xs italic text-slate-500">
+                          <p className="text-xs italic text-slate-400">
                             (Conteúdo vazio — texto apagado)
                           </p>
                         ) : (
-                          <pre className="text-xs text-slate-300 font-sans whitespace-pre-wrap break-words bg-slate-900/60 border border-slate-800/70 rounded-lg p-2.5 max-h-40 overflow-y-auto leading-relaxed">
+                          <pre className="text-xs sm:text-sm text-slate-100 font-sans whitespace-pre-wrap break-words bg-slate-950 border border-slate-700 rounded-lg p-3 max-h-40 overflow-y-auto leading-relaxed">
                             {entry.content}
                           </pre>
                         )}
@@ -653,22 +653,22 @@ export const NotesSection: React.FC<NotesSectionProps> = ({
           id="notes-toast"
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-2xl text-xs sm:text-sm font-medium transition-all ${
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-2xl text-xs sm:text-sm font-semibold transition-all ${
             toast.type === 'success'
-              ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
-              : 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+              ? 'bg-emerald-950 border-emerald-500/60 text-emerald-100'
+              : 'bg-rose-950 border-rose-500/60 text-rose-100'
           }`}
         >
           {toast.type === 'success' ? (
-            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            <Check className="w-4 h-4 text-emerald-300 shrink-0" />
           ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
           )}
           <span>{toast.text}</span>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="ml-1 text-slate-400 hover:text-white cursor-pointer"
+            className="ml-1 text-slate-300 hover:text-white cursor-pointer"
             aria-label="Fechar notificação"
           >
             <X className="w-3.5 h-3.5" />
